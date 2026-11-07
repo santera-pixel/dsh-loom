@@ -118,6 +118,11 @@ class LoomStore {
     this.settings = { ...DEFAULT_SETTINGS }
     this.loaded = false
     this.queue = serialQueue()
+    // Parsed graphs are expensive (hundreds of thousands of nodes) and every
+    // query tool would otherwise re-read the file. Keep a few, keyed by the
+    // file's mtime+size so an out-of-band write still invalidates the entry.
+    this.graphCache = new Map()
+    this.graphCacheLimit = 4
   }
 
   /** Directory that holds one project's files. */
@@ -236,6 +241,7 @@ class LoomStore {
   /** Delete a project and its graph directory. */
   async removeProject(projectId) {
     delete this.registry.projects[projectId]
+    this.graphCache.delete(projectId)
     await this.persist()
     await rm(this.projectDir(projectId), { recursive: true, force: true })
   }
@@ -265,10 +271,60 @@ class LoomStore {
     }
   }
 
+  /**
+   * Cached graph for a project. The cache entry is only reused while the file's
+   * mtime+size match the values recorded when it was parsed, so a graph written
+   * by another process (or a rebuild) is never served stale.
+   */
+  async openGraph(projectId) {
+    const cached = this.graphCache.get(projectId)
+    if (cached !== undefined && cached.signature === (await this.#graphSignature(projectId))) {
+      // Refresh recency for the LRU.
+      this.graphCache.delete(projectId)
+      this.graphCache.set(projectId, cached)
+      return cached.graph
+    }
+    const graph = await this.readGraph(projectId)
+    if (graph === undefined) {
+      this.graphCache.delete(projectId)
+      return undefined
+    }
+    this.#rememberGraph(projectId, graph, await this.#graphSignature(projectId))
+    return graph
+  }
+
+  /** Drop one project's cached graph (after a write, or on demand). */
+  forgetGraph(projectId) {
+    this.graphCache.delete(projectId)
+  }
+
+  /** mtime+size of the graph file; "missing" when it is not there yet. */
+  async #graphSignature(projectId) {
+    try {
+      const info = await stat(this.graphPath(projectId))
+      return `${info.mtimeMs}:${info.size}`
+    } catch {
+      return 'missing'
+    }
+  }
+
+  /** Insert into the LRU, evicting the least recently used entry. */
+  #rememberGraph(projectId, graph, signature) {
+    this.graphCache.delete(projectId)
+    this.graphCache.set(projectId, { graph, signature })
+    while (this.graphCache.size > this.graphCacheLimit) {
+      const oldest = this.graphCache.keys().next().value
+      this.graphCache.delete(oldest)
+    }
+  }
+
   /** Persist one project graph (serialised, atomic). */
   writeGraph(projectId, graph) {
     const file = this.graphPath(projectId)
     const payload = graph.toJSON()
+    // The new payload replaces whatever the cache holds, whether or not the
+    // rename lands — a stale graph is worse than a re-read.
+    this.graphCache.delete(projectId)
     return this.queue(async () => {
       await mkdir(dirname(file), { recursive: true })
       return writeJsonAtomic(file, payload)

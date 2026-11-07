@@ -336,5 +336,34 @@ function extractJavaScript(text, file) {
     calls.push({ name, line, kind })
   }
 
-  return { language: 'javascript', file, symbols, imports, calls }
+  // --- relations: heritage and JSX usage ------------------------------------------
+  //
+  // A relation is `{type, target, line}`: the resolver owns the source (the
+  // innermost symbol containing the line), so the extractor never has to know
+  // the enclosing scope. Types must exist in EDGE_TYPES or the resolver drops
+  // them, which is the check that keeps a typo from silently creating a new
+  // edge kind.
+  const relations = []
+  for (const match of body.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+([A-Za-z_$][\w$.]*)/g)) {
+    relations.push({ type: 'INHERITS', target: match[2], line: lineAt(match.index) })
+  }
+  for (const match of body.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)[^{]*?\bimplements\s+([A-Za-z_$][\w$.,\s]*)/g)) {
+    for (const part of match[2].split(',')) {
+      const name = part.trim()
+      if (/^[A-Za-z_$][\w$.]*$/.test(name)) relations.push({ type: 'IMPLEMENTS', target: name, line: lineAt(match.index) })
+    }
+  }
+  for (const match of body.matchAll(/\binterface\s+([A-Za-z_$][\w$]*)\s+extends\s+([A-Za-z_$][\w$.,\s]*)/g)) {
+    for (const part of match[2].split(',')) {
+      const name = part.trim()
+      if (/^[A-Za-z_$][\w$.]*$/.test(name)) relations.push({ type: 'INHERITS', target: name, line: lineAt(match.index) })
+    }
+  }
+  // `<Widget …>` in the body means the file uses Widget; lowercase tags are
+  // HTML intrinsics and carry no graph meaning.
+  for (const match of body.matchAll(/<([A-Z][\w$]*)(?=[\s/>])/g)) {
+    relations.push({ type: 'USAGE', target: match[1], line: lineAt(match.index) })
+  }
+
+  return { language: 'javascript', file, symbols, imports, calls, relations }
 }

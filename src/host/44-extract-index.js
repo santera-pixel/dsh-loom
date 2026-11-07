@@ -9,6 +9,17 @@ const EXTRACTORS = Object.freeze({
   javascript: extractJavaScript,
   typescript: extractJavaScript,
   markdown: extractMarkdown,
+  python: extractPython,
+  go: extractGo,
+  rust: extractRust,
+  java: extractJava,
+  kotlin: extractKotlin,
+  csharp: extractCSharp,
+  c: extractC,
+  cpp: extractCpp,
+  php: extractPhp,
+  ruby: extractRuby,
+  swift: extractSwift,
 })
 
 /** Does Loom have a symbol extractor for this language? */

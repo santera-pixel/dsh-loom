@@ -1,144 +1,627 @@
 // Loom host half — the query engine shared by tools and routes.
 //
+// The engine exists to beat `grep`: an agent asks for a symbol, not for the fifty
+// places its name also appears. Ranking therefore has to be explainable — every
+// result carries `why`, so the caller can see which field produced the match —
+// and deterministic, so repeated calls in one session agree on the order.
+//
 // Everything here is read-only over an in-memory LoomGraph (plus the repository
-// on disk for snippets and text search). The tools are thin wrappers: they parse
-// arguments, call one of these, and render the result for the model.
+// on disk for snippets and text search). The tools are thin wrappers.
 
-/** Cheap field-score weights for the name/qname/file match. */
-const SEARCH_WEIGHTS = Object.freeze({ exact: 6, prefix: 4, word: 3, substring: 1.5 })
+/**
+ * Score tiers.
+ *
+ * The order is deliberate: an exact name beats a name prefix, which beats a
+ * word-boundary hit, which beats a bare substring. The camel/snake tier sits
+ * below substring on purpose — `projcard` matching `ProjectCard` is a useful
+ * guess, but a node that literally contains `projcard` is a better answer.
+ */
+const QUERY_WEIGHTS = Object.freeze({
+  nameExact: 10,
+  namePrefix: 7,
+  wordExact: 6,
+  wordPrefix: 5,
+  nameSubstring: 3,
+  qnameTerm: 1.5,
+  signatureTerm: 1.5,
+  docTerm: 1,
+  fileTerm: 1,
+  phraseExact: 14,
+  phrasePrefix: 8,
+  phraseSubstring: 5,
+  phraseQName: 2,
+  segment: 9,
+  segmentFinish: 2,
+  initials: 5,
+  exported: 1.5,
+  declaration: 1.5,
+  popularity: 0.35,
+  popularityCap: 3,
+  testPenalty: 0.7,
+})
 
-/** Which node properties are searched for free text. */
-const SEARCHABLE_PROPERTIES = Object.freeze(['signature', 'doc', 'description', 'text'])
+/** Labels that declare something, and therefore outrank a member on a tie. */
+const DECLARATION_LABELS = Object.freeze(new Set(['Class', 'Interface', 'Function', 'Trait', 'Struct', 'Enum', 'Module', 'Type']))
 
-/** Split a query into words, lowercased, punctuation dropped. */
-function searchTerms(query) {
-  return String(query ?? '')
+/** Incoming edges that make a symbol "used" (the popularity signal). */
+const CALLER_EDGES = Object.freeze(new Set(['CALLS', 'CALL_REFERENCE', 'USAGE']))
+
+/** Maximum nodes one search will score; beyond this a graph is too big to scan. */
+const MAX_SCAN_NODES = 400_000
+
+/** Max bytes read from one file by searchCode; larger files are skipped. */
+const SEARCH_CODE_MAX_BYTES = 2_000_000
+
+/** One result line in searchCode is trimmed to this many characters. */
+const SEARCH_CODE_LINE_CHARS = 240
+
+/** A file whose first bytes contain NUL is binary, not source. */
+const BINARY_PROBE_BYTES = 8192
+
+/**
+ * Split an identifier-ish string into lowercase words.
+ *
+ * This is what makes camelCase, snake_case and kebab-case comparable:
+ * `castAll`, `cast_all` and `cast-all` all become `['cast', 'all']`, so one
+ * query spells the same symbol three ways.
+ */
+function splitWords(value) {
+  return String(value ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .toLowerCase()
-    .split(/[^a-z0-9_$@.-]+/)
-    .map((term) => term.trim())
-    .filter((term) => term.length > 0)
+    .split(/[^a-z0-9$@]+/)
+    .filter((word) => word !== '')
 }
 
-/** Score one node against the terms; 0 means no match. */
-function scoreNode(node, terms, phrase) {
-  let score = 0
-  const name = node.name.toLowerCase()
-  const qname = node.qname.toLowerCase()
-  const file = String(node.file ?? '').toLowerCase()
-  const haystack = SEARCHABLE_PROPERTIES.map((key) => String(node.props?.[key] ?? '')).join(' ').toLowerCase()
+/** Words joined with every separator removed (`cast_all` -> `castall`). */
+function compactOf(value) {
+  return splitWords(value).join('')
+}
 
-  if (phrase !== '' && (name === phrase || qname === phrase)) score += SEARCH_WEIGHTS.exact
-  if (phrase !== '' && name.startsWith(phrase)) score += SEARCH_WEIGHTS.prefix
-  if (phrase !== '' && qname.includes(phrase)) score += SEARCH_WEIGHTS.substring
-  if (phrase !== '' && haystack.includes(phrase)) score += SEARCH_WEIGHTS.substring
-
-  for (const term of terms) {
-    if (name === term) score += SEARCH_WEIGHTS.exact
-    else if (name.startsWith(term)) score += SEARCH_WEIGHTS.prefix
-    else if (name.includes(term)) score += SEARCH_WEIGHTS.word
-    if (qname.includes(term)) score += SEARCH_WEIGHTS.substring
-    if (file.includes(term)) score += SEARCH_WEIGHTS.substring * 0.5
-    if (haystack.includes(term)) score += SEARCH_WEIGHTS.substring * 0.5
+/** Unique query words, in query order. */
+function searchTerms(query) {
+  const seen = new Set()
+  const terms = []
+  for (const word of splitWords(query)) {
+    if (seen.has(word)) continue
+    seen.add(word)
+    terms.push(word)
   }
-  return score
+  return terms
+}
+
+/** First character of each word (`ProjectCard` -> `pc`). */
+function initialsOf(words) {
+  return words.map((word) => word[0] ?? '').join('')
+}
+
+/**
+ * How many consecutive words of `words` are needed to spell `needle` as a
+ * sequence of word prefixes.
+ *
+ * `projcard` + `['project', 'card']` -> 2; `castall` + `['cast', 'all']` -> 2.
+ * Returns 0 when the needle cannot be covered. Words that do not start a match
+ * are skipped, but a gap *inside* a match ends it — otherwise the tier would
+ * match almost anything.
+ */
+function segmentCoverage(needle, words) {
+  if (needle.length < 2 || words.length === 0) return 0
+  let index = 0
+  let used = 0
+  for (const word of words) {
+    if (index >= needle.length) break
+    const remaining = needle.length - index
+    const max = Math.min(word.length, remaining)
+    let take = 0
+    while (take < max && needle[index + take] === word[take]) take += 1
+    if (take === 0) {
+      if (used === 0) continue
+      break
+    }
+    // A one-character chunk is noise unless it finishes the word or the needle.
+    if (take < 2 && take < word.length && take < remaining) continue
+    index += take
+    used += 1
+  }
+  return index >= needle.length ? used : 0
+}
+
+/** True when the path looks like a test file (`tests/`, `*.test.js`, `_test.py`). */
+function isTestFile(file) {
+  const value = String(file ?? '').toLowerCase()
+  if (value === '') return false
+  if (/(^|\/)(__tests__|tests?|specs?)\//.test(value)) return true
+  if (/\.(test|spec|e2e)\.[^/]+$/.test(value)) return true
+  return /(^|\/)[^/]*_test\.[^/]+$/.test(value)
+}
+
+/** Add a reason once, keeping the list readable for the model. */
+function pushWhy(why, text) {
+  if (why.length >= 6 || why.includes(text)) return
+  why.push(text)
+}
+
+/** All nodes of a graph, tolerating a missing or non-Map `nodes` field. */
+function graphNodes(graph) {
+  const nodes = graph === null || graph === undefined ? undefined : graph.nodes
+  if (nodes instanceof Map) return nodes.values()
+  if (Array.isArray(nodes)) return nodes
+  return []
+}
+
+/** Node count without iterating. */
+function graphNodeCount(graph) {
+  const nodes = graph === null || graph === undefined ? undefined : graph.nodes
+  if (nodes instanceof Map) return nodes.size
+  if (Array.isArray(nodes)) return nodes.length
+  return 0
+}
+
+/** First qualified-name segment: the project id. */
+function projectOf(node) {
+  const qname = String(node.qname ?? '')
+  const dot = qname.indexOf('.')
+  return dot === -1 ? qname : qname.slice(0, dot)
+}
+
+/** Path filter: a glob when the spec has wildcards, otherwise a path prefix. */
+function fileMatcher(spec) {
+  const value = typeof spec === 'string' ? spec.trim() : ''
+  if (value === '') return () => true
+  const normalized = normalizeRel(value)
+  if (/[*?{]/.test(normalized)) {
+    const matcher = compileGlobs([normalized])
+    return (file) => matcher(file)
+  }
+  const plain = normalized.endsWith('/') ? normalized.slice(0, -1) : normalized
+  const prefix = `${plain}/`
+  const basenameOnly = plain.includes('/') === false
+  return (file) => file === plain || file.startsWith(prefix) || (basenameOnly && file.endsWith(`/${plain}`))
+}
+
+/** Incoming edges of a node, without trusting the graph to implement anything. */
+function incomingEdges(graph, node) {
+  if (graph === null || graph === undefined) return []
+  if (graph.in instanceof Map) {
+    const list = graph.in.get(node.id)
+    if (Array.isArray(list)) return list
+  }
+  if (typeof graph.incoming === 'function') {
+    try {
+      const list = graph.incoming(node.id)
+      return Array.isArray(list) ? list : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+/**
+ * Score one node against the query.
+ *
+ * Returns `{ score, why }`; a score of 0 means "no reason to show this node".
+ * The whole-query phrase tiers run first because `cast all` matching `castAll`
+ * is a stronger signal than two independent word hits that happen to coexist.
+ */
+function scoreNode(graph, node, terms, phrase, compactPhrase, mentionsTest) {
+  const why = []
+  let score = 0
+  const name = String(node.name ?? '')
+  const nameLower = name.toLowerCase()
+  const nameWords = splitWords(name)
+  const nameCompact = nameWords.join('')
+  const qnameLower = String(node.qname ?? '').toLowerCase()
+  const fileLower = String(node.file ?? '').toLowerCase()
+  const props = node.props !== null && typeof node.props === 'object' ? node.props : {}
+  const signature = String(props.signature ?? '').toLowerCase()
+  const doc = `${props.doc ?? ''} ${props.description ?? ''}`.toLowerCase()
+
+  if (phrase !== '') {
+    if (nameCompact !== '' && nameCompact === compactPhrase) {
+      score += QUERY_WEIGHTS.phraseExact
+      pushWhy(why, `name = "${name}"`)
+    } else if (nameCompact.startsWith(compactPhrase) || nameLower.startsWith(phrase)) {
+      score += QUERY_WEIGHTS.phrasePrefix
+      pushWhy(why, 'name prefix')
+    } else if (nameLower.includes(phrase)) {
+      score += QUERY_WEIGHTS.phraseSubstring
+      pushWhy(why, 'name contains')
+    }
+    if (qnameLower.includes(phrase)) {
+      score += QUERY_WEIGHTS.phraseQName
+      pushWhy(why, 'qname contains')
+    }
+  }
+
+  let nameLiteralHit = false
+  for (const term of terms) {
+    if (nameLower === term) {
+      score += QUERY_WEIGHTS.nameExact
+      nameLiteralHit = true
+      pushWhy(why, `name = "${name}"`)
+    } else if (nameLower.startsWith(term)) {
+      score += QUERY_WEIGHTS.namePrefix
+      nameLiteralHit = true
+      pushWhy(why, `name starts with "${term}"`)
+    } else if (nameWords.includes(term)) {
+      score += QUERY_WEIGHTS.wordExact
+      nameLiteralHit = true
+      pushWhy(why, `name word "${term}"`)
+    } else if (term.length >= 2 && nameWords.some((word) => word.startsWith(term))) {
+      score += QUERY_WEIGHTS.wordPrefix
+      nameLiteralHit = true
+      pushWhy(why, `name word prefix "${term}"`)
+    } else if (nameLower.includes(term)) {
+      score += QUERY_WEIGHTS.nameSubstring
+      nameLiteralHit = true
+      pushWhy(why, `name contains "${term}"`)
+    }
+    if (qnameLower.includes(term)) score += QUERY_WEIGHTS.qnameTerm
+    if (signature !== '' && signature.includes(term)) score += QUERY_WEIGHTS.signatureTerm
+    if (doc !== '' && doc.includes(term)) score += QUERY_WEIGHTS.docTerm
+    if (fileLower !== '' && fileLower.includes(term)) score += QUERY_WEIGHTS.fileTerm
+  }
+
+  // Only fall back to segment spelling when no literal tier matched the name;
+  // otherwise `cast` would also collect the fuzzy bonus from `castAll`.
+  if (nameLiteralHit === false && nameWords.length > 0) {
+    const coverage = segmentCoverage(compactPhrase, nameWords)
+    if (coverage > 0) {
+      score += QUERY_WEIGHTS.segment * Math.min(1, coverage / Math.max(1, nameWords.length)) + QUERY_WEIGHTS.segmentFinish
+      pushWhy(why, `camel/snake match (${coverage} segment${coverage === 1 ? '' : 's'})`)
+    } else if (compactPhrase.length >= 2 && nameWords.length >= 2 && initialsOf(nameWords) === compactPhrase) {
+      score += QUERY_WEIGHTS.initials
+      pushWhy(why, 'initials match')
+    }
+  }
+
+  if (score <= 0) return { score: 0, why }
+
+  if (props.exported === true) {
+    score += QUERY_WEIGHTS.exported
+    pushWhy(why, 'exported')
+  }
+  if (DECLARATION_LABELS.has(node.label)) {
+    score += QUERY_WEIGHTS.declaration
+    pushWhy(why, 'declaration')
+  }
+
+  const incoming = incomingEdges(graph, node)
+  if (incoming.length > 0) {
+    score += Math.min(QUERY_WEIGHTS.popularityCap, incoming.length * QUERY_WEIGHTS.popularity)
+    const callers = incoming.filter((edge) => edge !== null && typeof edge === 'object' && CALLER_EDGES.has(edge.type)).length
+    if (callers > 0) pushWhy(why, `${callers} caller${callers === 1 ? '' : 's'}`)
+    else pushWhy(why, `${incoming.length} incoming link${incoming.length === 1 ? '' : 's'}`)
+  }
+
+  if (mentionsTest === false && isTestFile(node.file)) {
+    score *= QUERY_WEIGHTS.testPenalty
+    pushWhy(why, 'test file (penalized)')
+  }
+
+  return { score, why }
+}
+
+/** Locale-independent text comparison, so the order never depends on the host. */
+function compareText(left, right) {
+  const a = String(left ?? '')
+  const b = String(right ?? '')
+  if (a === b) return 0
+  return a < b ? -1 : 1
 }
 
 /**
  * Rank nodes for a text query.
- * @returns {{ query: string, terms: string[], total: number, results: Array<{ node: object, score: number }> }}
+ *
+ * @param {object} graph LoomGraph (or any object with a `nodes` Map/array)
+ * @param {{ query?: string, limit?: number, labels?: string[], kinds?: string[], project?: string, file?: string, exportedOnly?: boolean }} [options]
+ * @returns {{ query: string, terms: string[], total: number, took: number, scanned: number, truncated: boolean, results: Array<{ node: object, score: number, why: string[] }> }}
  */
 function searchGraph(graph, options = {}) {
-  const query = String(options.query ?? '').trim()
-  const limit = clampInt(options.limit, 1, 200, 30)
-  const labelFilter = new Set(Array.isArray(options.labels) ? options.labels : [])
+  const started = nowMs()
+  const settings = options !== null && typeof options === 'object' ? options : {}
+  const query = String(settings.query ?? '').trim()
+  const limit = clampInt(settings.limit, 0, 200, 30)
   const terms = searchTerms(query)
   const phrase = query.toLowerCase()
-  const scored = []
-  if (terms.length === 0) return { query, terms, total: 0, results: [] }
-  for (const node of graph.nodes.values()) {
-    if (labelFilter.size > 0 && !labelFilter.has(node.label)) continue
-    const score = scoreNode(node, terms, phrase)
-    if (score > 0) scored.push({ node, score })
+  const compactPhrase = terms.join('')
+  const result = {
+    query,
+    terms,
+    total: 0,
+    took: 0,
+    scanned: 0,
+    truncated: false,
+    results: [],
   }
-  scored.sort((left, right) => right.score - left.score || left.node.qname.localeCompare(right.node.qname))
-  return { query, terms, total: scored.length, results: scored.slice(0, limit) }
+  if (terms.length === 0 || limit === 0) {
+    result.took = Math.max(0, nowMs() - started)
+    return result
+  }
+
+  const labelFilter = new Set(
+    [...(Array.isArray(settings.labels) ? settings.labels : []), ...(Array.isArray(settings.kinds) ? settings.kinds : [])].filter(
+      (value) => typeof value === 'string' && value !== '',
+    ),
+  )
+  const exportedOnly = settings.exportedOnly === true
+  const project = settings.project === undefined || settings.project === null ? '' : String(settings.project).trim().toLowerCase()
+  const matchesFile = fileMatcher(settings.file)
+  const mentionsTest = terms.some((term) => term === 'test' || term === 'tests' || term === 'spec' || term === 'specs')
+  const scored = []
+  let scanned = 0
+
+  for (const node of graphNodes(graph)) {
+    if (scanned >= MAX_SCAN_NODES) break
+    scanned += 1
+    if (node === null || typeof node !== 'object') continue
+    if (labelFilter.size > 0 && !labelFilter.has(node.label)) continue
+    if (exportedOnly && (node.props === null || typeof node.props !== 'object' || node.props.exported !== true)) continue
+    if (project !== '' && projectOf(node).toLowerCase() !== project) continue
+    if (!matchesFile(String(node.file ?? ''))) continue
+    const entry = scoreNode(graph, node, terms, phrase, compactPhrase, mentionsTest)
+    if (entry.score <= 0) continue
+    scored.push({ node, score: entry.score, why: entry.why })
+  }
+
+  scored.sort(
+    (left, right) => right.score - left.score || compareText(left.node.qname, right.node.qname) || compareText(left.node.id, right.node.id),
+  )
+
+  result.total = scored.length
+  result.scanned = scanned
+  result.truncated = graphNodeCount(graph) > scanned
+  result.took = Math.max(0, nowMs() - started)
+  result.results = scored.slice(0, limit).map((entry) => ({
+    node: entry.node,
+    score: Math.round(entry.score * 1000) / 1000,
+    why: entry.why,
+  }))
+  return result
+}
+
+/** Resolve a reference without letting a hostile graph throw out of the query layer. */
+function resolveSafely(graph, reference) {
+  if (graph === null || graph === undefined || typeof graph.resolveNode !== 'function') return undefined
+  try {
+    return graph.resolveNode(reference)
+  } catch {
+    return undefined
+  }
+}
+
+/** Absolute path for a graph-relative file, or undefined when it escapes root. */
+function safeAbsolute(root, file) {
+  if (typeof root !== 'string' || root === '') return undefined
+  const relativeFile = String(file ?? '')
+  if (relativeFile === '') return undefined
+  const absolute = resolve(root, relativeFile)
+  if (isInside(root, absolute) === false) return undefined
+  return absolute
+}
+
+/** Read a file as text; undefined when unreadable, `binary` when it has NUL bytes. */
+async function readTextSafe(absolute) {
+  try {
+    const buffer = await readFile(absolute)
+    const head = buffer.subarray(0, Math.min(buffer.length, BINARY_PROBE_BYTES))
+    if (head.includes(0)) return { text: '', binary: true, bytes: buffer.length }
+    return { text: buffer.toString('utf8'), binary: false, bytes: buffer.length }
+  } catch {
+    return undefined
+  }
+}
+
+/** Cut text at a UTF-8 byte budget without splitting a character. */
+function clampTextBytes(text, maxBytes) {
+  const value = String(text ?? '')
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return { text: value, truncated: false }
+  let end = Math.min(value.length, maxBytes)
+  while (end > 0 && Buffer.byteLength(value.slice(0, end), 'utf8') > maxBytes) end -= 1
+  return { text: value.slice(0, Math.max(0, end)), truncated: true }
 }
 
 /**
  * Read a symbol's source from disk with context lines.
- * @returns {Promise<{ node: object, file: string, startLine: number, endLine: number, text: string } | undefined>}
+ *
+ * The node's `file` is repository-relative, so the read is clamped under `root`
+ * — a graph carrying `../` must never turn a snippet request into an arbitrary
+ * file read.
+ *
+ * @returns {Promise<{ node: object, file: string, startLine: number, endLine: number, text: string, truncated: boolean } | undefined>}
  */
 async function getCodeSnippet(graph, root, reference, options = {}) {
-  const node = graph.resolveNode(reference)
-  if (node === undefined || node.file === '') return undefined
-  const context = clampInt(options.context, 0, 40, 3)
-  const absolute = resolve(root, node.file)
-  const text = await readFile(absolute, 'utf8').catch(() => undefined)
-  if (text === undefined) return undefined
-  const lines = text.split(/\r?\n/)
-  const from = Math.max(1, node.line - context)
-  const to = Math.min(lines.length, (node.endLine || node.line) + context)
-  return {
-    node,
-    file: node.file,
-    startLine: from,
-    endLine: to,
-    text: lines.slice(from - 1, to).join('\n'),
+  const node = resolveSafely(graph, reference)
+  if (node === undefined) return undefined
+  const file = String(node.file ?? '')
+  if (file === '') return undefined
+  const absolute = safeAbsolute(root, file)
+  if (absolute === undefined) return undefined
+  const settings = options !== null && typeof options === 'object' ? options : {}
+  const context = clampInt(settings.context, 0, 40, 3)
+  const maxBytes = clampInt(settings.maxBytes, 0, 5_000_000, 200_000)
+  const read = await readTextSafe(absolute)
+  if (read === undefined || read.binary) return undefined
+  const lines = read.text.split(/\r?\n/)
+  const declared = clampInt(node.line, 0, Number.MAX_SAFE_INTEGER, 0)
+  const last = clampInt(node.endLine, 0, Number.MAX_SAFE_INTEGER, 0) || declared
+  const startLine = Math.max(1, Math.min(lines.length, declared) - context)
+  const endLine = Math.min(lines.length, Math.max(declared, last) + context)
+  const body = lines.slice(startLine - 1, endLine).join('\n')
+  const clipped = clampTextBytes(body, maxBytes)
+  return { node, file, startLine, endLine, text: clipped.text, truncated: clipped.truncated }
+}
+
+/**
+ * Regex or literal search across the files the graph knows about.
+ *
+ * A literal pattern is escaped (so `a.js` is not "a" + any char + "js"), an
+ * invalid regex is a caller error, and unreadable/binary/oversized files are
+ * counted rather than silently dropped.
+ *
+ * @returns {Promise<{ pattern: string, scanned: number, skipped: number, matches: Array<{ file: string, line: number, text: string, before?: string[], after?: string[] }> }>}
+ */
+async function searchCode(graph, root, options = {}) {
+  const settings = options !== null && typeof options === 'object' ? options : {}
+  const pattern = String(settings.pattern ?? '')
+  const limit = clampInt(settings.limit, 0, 500, 80)
+  const contextLines = clampInt(settings.contextLines, 0, 10, 0)
+  const empty = { pattern, scanned: 0, skipped: 0, matches: [] }
+  if (pattern === '' || limit === 0) return empty
+
+  const flags = settings.caseSensitive === true ? '' : 'i'
+  let matcher
+  try {
+    matcher = new RegExp(settings.regex === true ? pattern : escapeRegExp(pattern), flags)
+  } catch (error) {
+    throw new Error(`invalid pattern: ${errorText(error)}`)
+  }
+
+  const glob = typeof settings.glob === 'string' && settings.glob.trim() !== '' ? compileGlobs([settings.glob]) : undefined
+  const files = graph !== null && graph !== undefined && typeof graph.files === 'function' ? graph.files() : []
+  const matches = []
+  let scanned = 0
+  let skipped = 0
+
+  for (const file of files) {
+    if (matches.length >= limit) break
+    if (glob !== undefined && !glob(file)) continue
+    const absolute = safeAbsolute(root, file)
+    if (absolute === undefined) {
+      skipped += 1
+      continue
+    }
+    let size = 0
+    try {
+      size = (await stat(absolute)).size
+    } catch {
+      skipped += 1
+      continue
+    }
+    if (size > SEARCH_CODE_MAX_BYTES) {
+      skipped += 1
+      continue
+    }
+    const read = await readTextSafe(absolute)
+    if (read === undefined || read.binary) {
+      skipped += 1
+      continue
+    }
+    scanned += 1
+    const lines = read.text.split(/\r?\n/)
+    for (let index = 0; index < lines.length && matches.length < limit; index += 1) {
+      if (!matcher.test(lines[index])) continue
+      const match = { file, line: index + 1, text: trimText(lines[index], SEARCH_CODE_LINE_CHARS) }
+      if (contextLines > 0) {
+        match.before = lines.slice(Math.max(0, index - contextLines), index).map((line) => trimText(line, SEARCH_CODE_LINE_CHARS))
+        match.after = lines
+          .slice(index + 1, Math.min(lines.length, index + 1 + contextLines))
+          .map((line) => trimText(line, SEARCH_CODE_LINE_CHARS))
+      }
+      matches.push(match)
+    }
+  }
+
+  return { pattern, scanned, skipped, matches }
+}
+
+/** Ancestor symbol names of a node, outermost first (File/Folder stop the walk). */
+function scopeChain(graph, node) {
+  const names = []
+  const seen = new Set([node.id])
+  let current = node
+  for (let depth = 0; depth < 32; depth += 1) {
+    const parentId = current === null || current === undefined ? undefined : current.parent
+    if (typeof parentId !== 'string' || parentId === '') break
+    if (seen.has(parentId)) break
+    seen.add(parentId)
+    const parent = typeof graph?.getNode === 'function' ? graph.getNode(parentId) : undefined
+    if (parent === undefined || parent === null) break
+    current = parent
+    if (parent.label === 'File' || parent.label === 'Folder' || parent.label === 'Project') continue
+    names.push(String(parent.name ?? ''))
+  }
+  return names.reverse()
+}
+
+/**
+ * Outline of one file in source order.
+ *
+ * Symbols are flattened into a parent-aware list: `scope` is the chain of
+ * enclosing symbol names and `depth` its length, so the caller can indent
+ * without re-resolving the parent graph. File/Folder nodes are not symbols.
+ */
+function outlineFile(graph, file) {
+  const normalized = normalizeRel(file ?? '')
+  const nodes = graph !== null && graph !== undefined && typeof graph.nodesInFile === 'function' ? graph.nodesInFile(normalized) : []
+  const symbols = []
+  for (const node of nodes) {
+    if (node === null || typeof node !== 'object') continue
+    if (node.label === 'File' || node.label === 'Folder') continue
+    const scope = scopeChain(graph, node)
+    symbols.push({
+      ...node,
+      scope,
+      depth: scope.length,
+      signature: String(node.props?.signature ?? ''),
+    })
+  }
+  return { file: normalized, count: symbols.length, symbols }
+}
+
+/** Call a graph method, returning [] instead of throwing. */
+function listSafely(read) {
+  try {
+    const value = read()
+    return Array.isArray(value) ? value : []
+  } catch {
+    return []
+  }
+}
+
+/** Look up an endpoint node, tolerating a graph without getNode. */
+function nodeOf(graph, id) {
+  if (graph === null || graph === undefined || typeof graph.getNode !== 'function') return undefined
+  try {
+    return graph.getNode(id)
+  } catch {
+    return undefined
   }
 }
 
 /**
- * Regex or literal search across indexed files.
- * @returns {Promise<{ pattern: string, scanned: number, matches: Array<{ file: string, line: number, text: string }> }>}
+ * Callers, callees and structural edges around one symbol.
+ *
+ * `outgoing`/`incoming` are the raw edges plus the node on the other end, which
+ * is what a caller needs to render "Wizard.cast —CALLS→ helper" without a
+ * second lookup.
  */
-async function searchCode(graph, root, options = {}) {
-  const pattern = String(options.pattern ?? '')
-  if (pattern === '') return { pattern, scanned: 0, matches: [] }
-  const limit = clampInt(options.limit, 1, 500, 80)
-  let matcher
-  try {
-    matcher = new RegExp(pattern, options.regex === true ? (options.caseSensitive === true ? 'g' : 'gi') : 'g')
-  } catch (error) {
-    throw new Error(`invalid pattern: ${errorText(error)}`)
-  }
-  const literal = options.regex === true ? pattern : escapeRegExp(pattern)
-  if (options.regex !== true) {
-    matcher = new RegExp(literal, options.caseSensitive === true ? 'g' : 'gi')
-  }
-  const matches = []
-  let scanned = 0
-  for (const file of graph.files()) {
-    if (matches.length >= limit) break
-    scanned += 1
-    const text = await readFile(resolve(root, file), 'utf8').catch(() => undefined)
-    if (text === undefined) continue
-    const lines = text.split(/\r?\n/)
-    for (let index = 0; index < lines.length; index += 1) {
-      matcher.lastIndex = 0
-      if (!matcher.test(lines[index])) continue
-      matches.push({ file, line: index + 1, text: trimText(lines[index], 240) })
-      if (matches.length >= limit) break
-    }
-  }
-  return { pattern, scanned, matches }
-}
-
-/** Outline of one file in source order. */
-function outlineFile(graph, file) {
-  const normalized = normalizeRel(file)
-  const nodes = graph.nodesInFile(normalized)
-  return { file: normalized, symbols: nodes }
-}
-
-/** Callers, callees and structural edges around one symbol. */
 function symbolRelations(graph, reference) {
-  const node = graph.resolveNode(reference)
+  const node = resolveSafely(graph, reference)
   if (node === undefined) return undefined
+  const outgoing = listSafely(() => graph.outgoing(node.id))
+  const incoming = listSafely(() => graph.incoming(node.id))
+  const callers =
+    typeof graph.callers === 'function'
+      ? listSafely(() => graph.callers(node.id))
+      : incoming
+          .filter((edge) => edge !== null && typeof edge === 'object' && CALLER_EDGES.has(edge.type))
+          .map((edge) => nodeOf(graph, edge.from))
+          .filter(Boolean)
+  const callees =
+    typeof graph.callees === 'function'
+      ? listSafely(() => graph.callees(node.id))
+      : outgoing
+          .filter((edge) => edge !== null && typeof edge === 'object' && CALLER_EDGES.has(edge.type))
+          .map((edge) => nodeOf(graph, edge.to))
+          .filter(Boolean)
   return {
     node,
-    callers: graph.callers(node.id).map((entry) => entry.node),
-    callees: graph.callees(node.id).map((entry) => entry.node),
-    outgoing: graph.outgoing(node.id).map((entry) => entry),
-    incoming: graph.incoming(node.id).map((entry) => entry),
+    callers,
+    callees,
+    outgoing: outgoing.map((edge) => ({ ...edge, node: nodeOf(graph, edge.to) })),
+    incoming: incoming.map((edge) => ({ ...edge, node: nodeOf(graph, edge.from) })),
   }
 }

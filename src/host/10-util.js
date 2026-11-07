@@ -36,10 +36,12 @@ function toPosix(value) {
   return String(value).replace(/\\/g, '/')
 }
 
-/** Normalise a repo-relative path for the graph. */
+/** Normalise a repo-relative path for the graph (forward slashes, no `./`). */
 function normalizeRel(value) {
-  const posix = toPosix(value).replace(/^\.\//, '')
-  return posix === '' ? '.' : posix
+  const posix = toPosix(value).replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+  // The repository root is the empty path, not "." — "." would become a phantom
+  // file entry in every byFile index.
+  return posix === '.' ? '' : posix
 }
 
 /** Make an absolute path relative to root, in posix form. */
@@ -152,16 +154,31 @@ async function readJson(file, fallback) {
 }
 
 /**
- * Write JSON atomically: a sibling temp file, then a rename. A crash leaves the
+ * Write JSON atomically and durably: a sibling temp file, an fsync so the bytes
+ * are on disk before the rename, then the rename itself. A crash leaves the
  * previous file intact instead of a truncated one.
+ *
+ * The fsync is what makes this survive a power loss rather than just a process
+ * crash: without it the rename can land while the data blocks are still dirty.
  */
 async function writeJsonAtomic(file, value, options = {}) {
   const pretty = options.pretty === true
   await mkdir(dirname(file), { recursive: true })
   const temp = `${file}.tmp-${process.pid}-${hashHex(`${nowMs()}-${Math.random()}`, 8)}`
   const text = JSON.stringify(value, null, pretty ? 2 : 0)
-  await writeFile(temp, text, 'utf8')
-  await rename(temp, file)
+  const handle = await open(temp, 'w')
+  try {
+    await handle.writeFile(text, 'utf8')
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  try {
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true })
+    throw error
+  }
   return text.length
 }
 

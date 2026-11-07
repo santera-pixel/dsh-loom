@@ -19,6 +19,8 @@ export const inject = ['webServer', 'tools']
 export const internals = {
   LoomGraph,
   LoomStore,
+  makeNode,
+  makeEdge,
   extractSource,
   extractJavaScript,
   extractMarkdown,
@@ -40,6 +42,15 @@ export const internals = {
   symbolRelations,
   runCypher,
   unsupportedCypher,
+  TRACE_MODES,
+  traceEdgeTypes,
+  tracePath,
+  parseUnifiedDiff,
+  overlapsRanges,
+  callersOf,
+  riskOf,
+  detectChanges,
+  compareGraphs,
 }
 
 

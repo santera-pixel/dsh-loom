@@ -58,11 +58,17 @@ function qualifiedNameOf(projectId, file, scope, name) {
 /** Construct a node with the exact key set the store persists. */
 function makeNode(input) {
   const label = NODE_LABELS.includes(input.label) ? input.label : 'Variable'
+  const qname = String(input.qname ?? '')
+  // A node's identity is derived when the caller does not supply one: the
+  // project id is the first qualified-name segment, so `makeNode` stays usable
+  // without holding a project handle.
+  const project = qname.includes('.') ? qname.slice(0, qname.indexOf('.')) : qname
+  const id = String(input.id ?? (qname === '' ? '' : nodeIdOf(project, label, qname)))
   return {
-    id: input.id,
+    id,
     label,
     name: String(input.name ?? ''),
-    qname: String(input.qname ?? ''),
+    qname,
     file: normalizeRel(input.file ?? ''),
     line: clampInt(input.line, 0, Number.MAX_SAFE_INTEGER, 0),
     endLine: clampInt(input.endLine, 0, Number.MAX_SAFE_INTEGER, 0),
@@ -102,6 +108,9 @@ class LoomGraph {
   /** Add (or merge into) a node. Returns the stored node. */
   addNode(input) {
     const node = makeNode(input)
+    // An id is the caller's contract (nodeIdOf); storing an id-less node would
+    // put an `undefined` key in the maps and silently corrupt every index.
+    if (typeof node.id !== 'string' || node.id === '') return undefined
     if (node.qname !== '') {
       const existingId = this.byQName.get(node.qname)
       if (existingId !== undefined) {
@@ -205,11 +214,33 @@ class LoomGraph {
     return list.filter((edge) => wanted.has(edge.type))
   }
 
-  /** Nodes directly reachable from `nodeId` through the given edge types. */
-  neighbours(nodeId, types) {
-    return this.outgoing(nodeId, types)
-      .map((edge) => this.nodes.get(edge.to))
-      .filter(Boolean)
+  /**
+   * Nodes directly reachable from `nodeId`. `direction` is 'out' (default),
+   * 'in', or 'both' — the panel's focus view needs the undirected version.
+   */
+  neighbours(nodeId, types, direction = 'out') {
+    if (direction === 'in') {
+      return this.incoming(nodeId, types)
+        .map((edge) => this.nodes.get(edge.from))
+        .filter(Boolean)
+    }
+    if (direction !== 'both') {
+      return this.outgoing(nodeId, types)
+        // A SIMILAR_TO self edge is legal in the model but is not a neighbour.
+        .filter((edge) => edge.to !== nodeId)
+        .map((edge) => this.nodes.get(edge.to))
+        .filter(Boolean)
+    }
+    const seen = new Set()
+    const nodes = []
+    for (const edge of [...this.outgoing(nodeId, types), ...this.incoming(nodeId, types)]) {
+      const otherId = edge.from === nodeId ? edge.to : edge.from
+      if (otherId === nodeId || seen.has(otherId)) continue
+      seen.add(otherId)
+      const node = this.nodes.get(otherId)
+      if (node !== undefined) nodes.push(node)
+    }
+    return nodes
   }
 
   /** Callers of a symbol (CALLS + CALL_REFERENCE + USAGE). */
@@ -276,7 +307,8 @@ class LoomGraph {
     if (Array.isArray(data.nodes) === false) throw new Error('graph payload has no nodes array')
     const graph = new LoomGraph(data.project ?? {})
     graph.createdAt = typeof data.createdAt === 'number' ? data.createdAt : nowMs()
-    graph.updatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : graph.createdAt
+    const persistedUpdatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : graph.createdAt
+    graph.updatedAt = persistedUpdatedAt
     for (const node of data.nodes) {
       if (node === null || typeof node !== 'object' || typeof node.id !== 'string') continue
       graph.addNode(node)
@@ -286,6 +318,9 @@ class LoomGraph {
       if (typeof edge.from !== 'string' || typeof edge.to !== 'string') continue
       graph.addEdge(edge)
     }
+    // Loading is not an update: addNode/addEdge stamp `updatedAt`, so restore the
+    // persisted value or every read would make the graph look freshly written.
+    graph.updatedAt = persistedUpdatedAt
     return graph
   }
 }
