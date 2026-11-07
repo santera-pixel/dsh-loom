@@ -1,14 +1,33 @@
 // Loom host half — Markdown extraction.
 //
-// Docs are part of the memory: headings become Section nodes and relative links
-// become REFERENCES_FILE candidates, so "where is this documented?" is a graph
-// query rather than a grep across the repo.
+// Docs are part of the memory: headings become Section nodes, relative links
+// become REFERENCES_FILE candidates, and inline code spans become MENTIONS
+// relations so "where is this documented?" is a graph query rather than a grep
+// across the repo.
 
-/** Extract headings and relative links from a Markdown document. */
+/** Tokens that look like identifiers in prose but are not worth resolving. */
+const DOC_MENTION_STOPLIST = new Set([
+  'npm', 'yarn', 'pnpm', 'node', 'git', 'json', 'yaml', 'yml', 'toml', 'bash', 'shell',
+  'true', 'false', 'null', 'undefined', 'string', 'number', 'boolean', 'object', 'array',
+  'todo', 'fixme', 'note', 'example', 'default', 'optional', 'required', 'readme',
+])
+
+/** A prose token only counts as a mention when it is shaped like a symbol. */
+function docMentionToken(raw) {
+  const token = String(raw).trim().replace(/\(\)$/, '')
+  if (token.length < 2 || token.length > 80) return ''
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*(?:[.#:][A-Za-z0-9_$]+)*$/.test(token)) return ''
+  if (DOC_MENTION_STOPLIST.has(token.toLowerCase())) return ''
+  return token
+}
+
+/** Extract headings, relative links and code-span mentions from Markdown. */
 function extractMarkdown(text, file) {
   const symbols = []
   const imports = []
   const calls = []
+  const relations = []
+  const mentioned = new Set()
   const lines = text.split('\n')
   const fence = { open: false }
   const seenAnchors = new Map()
@@ -41,6 +60,7 @@ function extractMarkdown(text, file) {
         kind: 'Section',
         line: lineNumber,
         endLine: lineNumber,
+        level: heading[1].length,
         scope: [],
         signature: trimText(line.trim(), 160),
         exported: false,
@@ -52,7 +72,31 @@ function extractMarkdown(text, file) {
       if (/^(?:[a-z]+:|\/\/|#)/i.test(target)) continue
       imports.push({ specifier: target.split('#')[0], line: lineNumber, kind: 'link' })
     }
+    if (relations.length < 200) {
+      for (const match of line.matchAll(/`([^`\n]+)`/g)) {
+        const token = docMentionToken(match[1])
+        if (token === '' || mentioned.has(token)) continue
+        mentioned.add(token)
+        relations.push({ type: 'MENTIONS', target: token, line: lineNumber })
+        if (relations.length >= 200) break
+      }
+    }
   }
 
-  return { language: 'markdown', file, symbols, imports, calls }
+  // A section owns the lines up to the next heading of the same or higher level,
+  // so `enclosingSection(file, line)` (and the panel's outline) have real spans.
+  for (let index = 0; index < symbols.length; index += 1) {
+    let endLine = lines.length
+    for (let next = index + 1; next < symbols.length; next += 1) {
+      if (symbols[next].level <= symbols[index].level) {
+        endLine = symbols[next].line - 1
+        break
+      }
+    }
+    if (endLine < symbols[index].line) endLine = symbols[index].line
+    symbols[index].endLine = endLine
+    delete symbols[index].level
+  }
+
+  return { language: 'markdown', file, symbols, imports, calls, relations }
 }

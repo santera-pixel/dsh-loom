@@ -57,7 +57,7 @@ function IndexForm({ store, state, onDone }) {
   }
   return h(
     'form',
-    { className: 'dsh-loom-form', onSubmit: submit },
+    { className: 'dsh-loom-form is-column', onSubmit: submit },
     h(
       'label',
       { className: 'dsh-loom-field' },
@@ -138,6 +138,7 @@ function ProjectDetail({ state, store }) {
   return h(
     'div',
     { className: 'dsh-loom-list' },
+    h('div', { className: 'dsh-loom-label' }, 'Summary'),
     h(
       'div',
       { className: 'dsh-loom-card' },
@@ -185,7 +186,7 @@ function ProjectDetail({ state, store }) {
                 { key: entry.file, className: 'dsh-loom-list-row' },
                 h(Icon, { name: 'file', size: 14 }),
                 h('span', { style: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.file),
-                h('span', { className: 'dsh-loom-muted' }, `${count(entry.nodes)} nodes`),
+                h('span', { className: 'dsh-loom-muted' }, `${count(entry.count ?? entry.nodes)} nodes`),
               ),
             ),
           ),
@@ -198,7 +199,10 @@ function ProjectDetail({ state, store }) {
 function OverviewView({ store, state }) {
   const [indexing, setIndexing] = React.useState(false)
   const projects = state.status !== null && Array.isArray(state.status.projects) ? state.status.projects : []
-  const recovery = state.status !== null && state.status.recovery !== null && state.status.recovery !== undefined ? state.status.recovery : null
+  // An empty string means "nothing happened": the store reports recovery as ''
+  // after a clean load, so only a non-empty message is worth a banner.
+  const recoveryText = state.status === null ? '' : String(state.status.recovery?.reason ?? state.status.recovery ?? '').trim()
+  const recovery = recoveryText === '' ? null : recoveryText
   return h(
     'div',
     { className: 'dsh-loom-list' },
@@ -206,7 +210,7 @@ function OverviewView({ store, state }) {
       ? h(
           'div',
           { className: 'dsh-loom-error' },
-          h('div', null, `Recovered from a damaged store file: ${recovery.reason || 'unreadable JSON'} (quarantined).`),
+          h('div', null, `Recovered from a damaged store file: ${recovery} (quarantined).`),
         )
       : null,
     h(

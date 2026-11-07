@@ -195,7 +195,9 @@ const BASE_CSS = `
 .dsh-loom-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dsh-loom-input{flex:1 1 220px;min-width:160px;padding:6px 9px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
 .dsh-loom-input:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}
-.dsh-loom-form{display:flex;flex-direction:column;gap:10px;max-width:640px}
+.dsh-loom-form{display:flex;flex-direction:row;align-items:flex-end;gap:10px;flex-wrap:wrap;max-width:720px}
+.dsh-loom-form.is-column{flex-direction:column;align-items:stretch;max-width:640px}
+.dsh-loom-form .dsh-loom-code-input{flex:1 1 320px;min-width:220px}
 .dsh-loom-field{display:flex;flex-direction:column;gap:4px}
 .dsh-loom-label{font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dsh-loom-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:40px 16px;text-align:center;color:var(--dsw-alias-label-secondary)}

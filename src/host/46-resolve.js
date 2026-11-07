@@ -181,6 +181,49 @@ function buildGraph(input) {
     symbolsByFile.set(rel, localSymbols)
   }
 
+  // --- manifests ------------------------------------------------------------------
+  // A manifest declares what this project depends on, with versions. It runs
+  // before imports so the import pass later merges into the declared node rather
+  // than creating a second, version-less one (addNode keeps existing props).
+  const aliases = []
+  for (const [rel, extract] of extracts) {
+    const manifest = extract.manifest
+    if (manifest === null || typeof manifest !== 'object') continue
+    const manifestFile = fileNodes.get(rel)
+    if (manifestFile === undefined) continue
+    for (const alias of Array.isArray(manifest.aliases) ? manifest.aliases : []) {
+      if (alias === null || typeof alias !== 'object') continue
+      if (typeof alias.pattern !== 'string' || !Array.isArray(alias.targets)) continue
+      const targets = alias.targets.filter((target) => typeof target === 'string' && target !== '')
+      if (targets.length === 0) continue
+      aliases.push({
+        pattern: alias.pattern,
+        targets,
+        baseUrl: typeof alias.baseUrl === 'string' ? alias.baseUrl : '.',
+        dir: dirnamePosix(rel),
+      })
+    }
+    for (const declared of Array.isArray(extract.manifestPackages) ? extract.manifestPackages : []) {
+      const name = declared !== null && typeof declared === 'object' && typeof declared.name === 'string' ? declared.name : ''
+      if (name === '') continue
+      const qname = packageQName(project.id, name)
+      const node = graph.addNode({
+        id: nodeIdOf(project.id, 'Package', qname),
+        label: 'Package',
+        name,
+        qname,
+        file: '',
+        props: {
+          external: true,
+          declared: true,
+          version: String(declared.version ?? ''),
+          manifest: typeof manifest.kind === 'string' ? manifest.kind : '',
+        },
+      })
+      graph.addEdge({ type: 'IMPORTS', from: manifestFile.id, to: node.id, props: { declared: true } })
+    }
+  }
+
   // --- imports --------------------------------------------------------------------
   for (const [rel, extract] of extracts) {
     const fileNode = fileNodes.get(rel)
@@ -196,6 +239,19 @@ function buildGraph(input) {
         } else {
           report.unresolvedImports.push({ file: rel, line: record.line, specifier })
         }
+        continue
+      }
+      // A tsconfig `paths` alias (`@app/*` -> `src/*`) names a local file, so it
+      // must resolve before the specifier is treated as an external package.
+      const aliased = resolveAliasedFile(fileNodes, lowerFileMap, specifier, aliases)
+      if (aliased !== undefined) {
+        graph.addEdge({
+          type: record.kind === 'link' ? 'REFERENCES_FILE' : 'IMPORTS',
+          from: fileNode.id,
+          to: fileNodes.get(aliased).id,
+          line: record.line,
+          props: { resolved: 'alias' },
+        })
         continue
       }
       const packageNode = graph.addNode({
@@ -256,11 +312,17 @@ function buildGraph(input) {
       const target = typeof relation.target === 'string' ? relation.target : ''
       if (type === '' || target === '' || !EDGE_TYPES.includes(type)) continue
       const line = Number(relation.line) || 0
-      const owner = enclosingSymbol(
-        localSymbols.map((entry) => ({ ...entry.symbol, node: entry.node })),
-        line,
-      )
-      const from = owner !== undefined ? owner.node : fileNode
+      // A relation may name its owner explicitly (a compose service, a Terraform
+      // resource). Otherwise the enclosing declaration owns it, falling back to
+      // the file node for statements outside any declaration.
+      let from = localSymbols.find((entry) => entry.symbol.name === String(relation.from ?? ''))?.node
+      if (from === undefined) {
+        const owner = enclosingSymbol(
+          localSymbols.map((entry) => ({ ...entry.symbol, node: entry.node })),
+          line,
+        )
+        from = owner !== undefined ? owner.node : fileNode
+      }
       let to = localSymbols.find((entry) => entry.symbol.name === target)?.node
       if (to === undefined) to = resolveSymbolByName(graph, target)
       if (to === undefined || to.id === from.id) {
@@ -292,8 +354,12 @@ function resolveSymbolByName(graph, name) {
   return matches.length === 1 ? matches[0] : undefined
 }
 
-/** Try to resolve a relative import to an indexed file. */function resolveRelativeFile(fileNodes, lowerFileMap, fromFile, specifier) {
-  const base = joinPosix(dirnamePosix(fromFile), specifier)
+/**
+ * Resolve a path (already relative to the project root) to an indexed file,
+ * trying the bare path, then every resolvable extension, then index files.
+ */
+function resolveFileBase(fileNodes, lowerFileMap, base) {
+  if (base === '') return undefined
   const candidates = [base]
   for (const extension of RESOLVE_EXTENSIONS) candidates.push(`${base}${extension}`)
   for (const suffix of INDEX_EXTENSIONS) candidates.push(`${base}${suffix}`)
@@ -301,6 +367,44 @@ function resolveSymbolByName(graph, name) {
     if (fileNodes.has(candidate)) return candidate
     const lower = lowerFileMap.get(candidate.toLowerCase())
     if (lower !== undefined) return lower
+  }
+  return undefined
+}
+
+/** Try to resolve a relative import to an indexed file. */
+function resolveRelativeFile(fileNodes, lowerFileMap, fromFile, specifier) {
+  return resolveFileBase(fileNodes, lowerFileMap, joinPosix(dirnamePosix(fromFile), specifier))
+}
+
+/** Strip a `*` capture out of a specifier, or undefined when it does not fit. */
+function aliasCapture(pattern, specifier) {
+  const star = pattern.indexOf('*')
+  if (star === -1) return specifier === pattern ? '' : undefined
+  const prefix = pattern.slice(0, star)
+  const suffix = pattern.slice(star + 1)
+  if (!specifier.startsWith(prefix) || !specifier.endsWith(suffix)) return undefined
+  if (specifier.length < prefix.length + suffix.length) return undefined
+  return specifier.slice(prefix.length, specifier.length - suffix.length)
+}
+
+/**
+ * Resolve a tsconfig-style path alias to an indexed file.
+ *
+ * `pathAliases` entries are `{ pattern, targets, baseUrl, dir }`, already
+ * anchored at the directory of the manifest that declared them, so the same
+ * `@app/*` mapping works from any file in the project.
+ */
+function resolveAliasedFile(fileNodes, lowerFileMap, specifier, pathAliases) {
+  if (!Array.isArray(pathAliases) || pathAliases.length === 0) return undefined
+  for (const alias of pathAliases) {
+    const captured = aliasCapture(alias.pattern, specifier)
+    if (captured === undefined) continue
+    for (const target of alias.targets) {
+      const substituted = target.includes('*') ? target.replace(/\*/g, captured) : (captured === '' ? target : `${target}/${captured}`)
+      const base = joinPosix(alias.dir, joinPosix(alias.baseUrl, substituted))
+      const found = resolveFileBase(fileNodes, lowerFileMap, base)
+      if (found !== undefined) return found
+    }
   }
   return undefined
 }

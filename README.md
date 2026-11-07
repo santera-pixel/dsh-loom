@@ -1,29 +1,51 @@
 # Loom — codebase memory for DeepSeek Harness
 
 Loom is a native harness plugin (host half + React panel) that builds a persistent, queryable
-code-intelligence graph from a repository and gives it to the agent as **17 tools**, plus a
-Lens-style panel for humans. No external binaries, no sidecar, no MCP bridge — it runs inside
-the harness process, stores its index under `$DSH_HOME/dsh-loom`, and adds one sidebar entry.
+code-intelligence graph from a repository and hands it to the agent as **17 tools**, with a
+Lens-style panel for humans. No external binaries, no sidecar, no MCP bridge: it runs inside the
+harness process, stores its index under `$DSH_HOME/dsh-loom`, and adds one sidebar entry.
+
+![Loom overview](docs/media/overview.png)
 
 ```
-  repositories ──▶ walker ──▶ extractors ──▶ resolver ──▶ graph ──▶ tools (agent)
-   (12 languages)              (symbols, imports, calls, relations)   panel (human)
+  repository ──▶ walker ──▶ extractors ──▶ resolver ──▶ graph ──▶ tools (agent)
+                (12 languages + infra + docs)                      panel (human)
 ```
 
 ## What it does
 
-- **Indexes a repository on demand** — 12 language extractors (JavaScript/TypeScript incl.
-  JSX/TSX, Python, Go, Rust, Java, Kotlin, C#, C/C++, PHP, Ruby, Swift) plus Markdown docs.
-  Symbol extraction, imports, call sites, and heritage/usage relations.
-- **Builds one graph** with 28 node labels and 36 edge types (classes, methods, functions,
-  routes, packages, files, folders, modules, and the heritage/call/import topology).
+- **Indexes a repository on demand** — 12 language extractors (JavaScript/TypeScript incl. JSX/TSX,
+  Python, Go, Rust, Java, Kotlin, C#, C/C++, PHP, Ruby, Swift) plus infrastructure and documentation
+  extractors: Dockerfile, docker-compose, Kubernetes/Helm/Kustomize, Terraform/HCL, Makefile,
+  GitHub Actions, GitLab CI, Ansible, and manifests (`package.json`, `tsconfig`, `pyproject.toml`,
+  `go.mod`, `Cargo.toml`, `pom.xml`).
+- **Builds one graph** with 28 node labels and 36 edge types (functions, classes, methods, files,
+  folders, packages, sections, images, processes, resources, routes, charts, and the
+  heritage/call/import/infra topology). Twelve of the 36 edge names are reserved for future
+  analyzers; `docs/internals.md` lists exactly which edges are emitted today.
 - **Answers questions over it**: ranked search, call paths, change impact from a git diff,
-  architecture/summary, coverage diagnostics, Cypher queries, source snippets, outlines,
-  text search.
-- **Persists safely**: atomic writes with fsync, corrupt-file quarantine, revision-tracked
-  registry, LRU graph cache; concurrent writers are serialised.
-- **Runs indexing asynchronously** with progress, cancellation, and bounded budgets
-  (file count, node cap, per-file size, exclude globs).
+  architecture summary, coverage diagnostics, Cypher queries, source snippets, outlines, text
+  search, and manifest-aware dependency versions.
+- **Persists safely**: atomic writes with fsync, corrupt-file quarantine, revision-tracked registry,
+  LRU graph cache; concurrent writers are serialised.
+- **Runs indexing asynchronously** with progress, cancellation, and bounded budgets (file count,
+  node cap, per-file size, exclude globs).
+
+## Screenshots
+
+All nine tabs, rendered from the real client bundle against a real index of this repository
+(`scripts/preview.mjs` + `scripts/shots.mjs`).
+
+| | |
+| --- | --- |
+| **Search** — ranked hits, score, source window | **Outline** — symbols of one file in order |
+| ![Search](docs/media/search.png) | ![Outline](docs/media/outline.png) |
+| **Trace** — every hop with its edge type | **Architecture** — languages, packages, hotspots |
+| ![Trace](docs/media/trace.png) | ![Architecture](docs/media/architecture.png) |
+| **Graph** — force layout, click to inspect | **Schema** — labels, edges, Cypher console |
+| ![Graph](docs/media/graph.png) | ![Schema](docs/media/schema.png) |
+| **ADR** — six-section decision record | **Settings** — excludes, budgets, toggles |
+| ![ADR](docs/media/adr.png) | ![Settings](docs/media/settings.png) |
 
 ## Install
 
@@ -68,8 +90,7 @@ Nine tabs, all live over the HTTP routes below:
 - **Search** — ranked hits with score rationale; selecting a hit shows its source window.
 - **Outline** — symbols of a file in source order.
 - **Trace** — from/to, mode, direction, depth; renders each hop with its edge type.
-- **Architecture** — language mix, packages, hotspots, strongly-connected clusters, entry
-  points, routes.
+- **Architecture** — language mix, packages, hotspots, strongly-connected clusters, entry points, routes.
 - **Graph** — a deterministic force layout of up to a few hundred nodes, click to inspect.
 - **Schema** — label/edge counts and a read-only Cypher console with a result table.
 - **ADR** — the six-section decision record with save history.
@@ -93,33 +114,51 @@ POST /projects/:id/cypher | /projects/:id/adr | /projects/:id/traces
 `$DSH_HOME/dsh-loom/` (default `~/.dsh/dsh-loom`):
 
 ```
-registry.json               projects, settings, recovery notes
-projects/<id>/graph.json    the graph (nodes + edges + stats)
-projects/<id>/adr.json      decision record and history
+registry.json                projects, revision counter, recovery notes
+settings.json                excludes, budgets, toggles
+projects/<id>/graph.json     the graph (nodes + edges + stats)
+projects/<id>/adr.json       decision record and history
 ```
 
 Writes are atomic (`tmp` + fsync + rename); corrupt files are quarantined as
 `<file>.corrupt-<timestamp>` and reported in `registry.recovery` instead of crashing a request.
 
+## Performance
+
+Measured on this machine (`node scripts/preview.mjs` / `tmp` probes), single pass, no cache:
+
+| Repository | Files | Nodes | Edges | Time |
+| --- | --- | --- | --- | --- |
+| Loom itself | 112 | 966 | 1,735 | 0.6 s |
+| tree-sitter checkout (`_cbm-ref`, C + TS) | 3,469 | 38,716 | 121,925 | 8.9 s |
+
+The earlier 316 s on the same checkout was a regex backtracking bug in the C/C++ function rule;
+`docs/internals.md` records the failure mode so it does not come back.
+
 ## Develop
 
 ```bash
-node build.mjs            # concatenate src/host/*.js and src/client/*.js into lib/
-node tests/run.mjs        # every suite (9 suites, 500+ checks)
+node build.mjs              # concatenate src/host/*.js and src/client/*.js into lib/
+node tests/run.mjs          # every suite (13 suites, 780 checks)
+node scripts/preview.mjs .  # capture real route payloads into docs/preview/
+node scripts/shots.mjs      # render the nine tabs into docs/media/ (needs a Chromium)
 ```
 
 `src/host` parts concatenate in filename order into one module; only the first and last part
 carry `import`/`export`. `docs/CONTRACTS.md` is the seam document (labels, extractor contract,
-tool contract, route conventions, theme tokens, test conventions) — read it before adding a
-part.
+tool contract, route conventions, theme tokens, test conventions) — read it before adding a part.
+`docs/internals.md` explains the pipeline, the identity rules, and every known limit.
 
 ## Known limits
 
 - No tree-sitter: extractors are lexical (comment/string masked) and intentionally conservative.
   They do not follow macros, generics, or dynamic dispatch; unresolved calls are counted, not
-  guessed.
-- Infra-as-code indexing (Docker/K8s/Terraform) is not implemented yet; those files are walked
-  and counted, but not turned into Resources/Charts.
+  guessed. A signature wrapped over more than 12 lines is not recognised as a function.
+- Infra identity is name-based: two `Deployment/api` objects in different namespaces merge into one
+  node.
+- YAML is parsed by a small subset parser, not a full one: anchors, aliases and multi-line scalars
+  are handled loosely.
+- Re-indexing is a full rebuild — there is no incremental update.
 - Single-process, single-user: the store is per `DSH_HOME`, not a shared service.
 - Cypher support is a read-only subset; anything else fails with `unsupported Cypher: …`.
 

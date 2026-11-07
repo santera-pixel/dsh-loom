@@ -1,4 +1,4 @@
-﻿// Loom host half Ã¢â‚¬â€ generic extractors for the brace/indent languages.
+// Loom host half — generic extractors for the brace/indent languages.
 //
 // Nine languages, one engine. A profile supplies the patterns that actually
 // differ (class keywords, function keywords, block style, import syntax); the
@@ -15,7 +15,7 @@ const GENERIC_NON_CALLS = new Set([
   'import', 'include', 'package', 'namespace', 'public', 'private', 'protected', 'internal', 'override',
 ])
 
-/** Mask `//` and `/* Ã¢â‚¬Â¦ *\/` comments while preserving byte offsets and newlines. */
+/** Mask `//` and `/* … *\/` comments while preserving byte offsets and newlines. */
 function maskSlashComments(text) {
   let output = ''
   let index = 0
@@ -85,7 +85,7 @@ function genericLineAt(text) {
   for (let index = 0; index < text.length; index += 1) {
     if (text[index] === '\n') starts.push(index + 1)
   }
-  return (offset) => {
+  const lineAt = (offset) => {
     let low = 0
     let high = starts.length - 1
     while (low < high) {
@@ -95,9 +95,33 @@ function genericLineAt(text) {
     }
     return low + 1
   }
+  // Callers that re-scan a window of lines need the line -> offset direction.
+  lineAt.starts = starts
+  return lineAt
 }
 
-/** End line of a `{ Ã¢â‚¬Â¦ }` block starting at or after `fromIndex`. */
+/**
+ * Does this line end with an unfinished signature?
+ *
+ * `int foo(` / `int foo(int a,` are both wrapped declarations, while a complete
+ * one-line signature closes its parenthesis. The check is deliberately cheap:
+ * only the last non-space character and the paren depth of the line matter.
+ */
+function continuesSignature(line) {
+  const trimmed = line.trimEnd()
+  if (trimmed === '') return false
+  const last = trimmed[trimmed.length - 1]
+  if (last !== '(' && last !== ',') return false
+  let depth = 0
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const char = trimmed[index]
+    if (char === '(') depth += 1
+    else if (char === ')') depth -= 1
+  }
+  return depth > 0
+}
+
+/** End line of a `{ … }` block starting at or after `fromIndex`. */
 function braceBlockEnd(body, fromIndex, lineAt) {
   const open = body.indexOf('{', fromIndex)
   // A declaration without a body (`class Foo;`) must not borrow the next
@@ -153,7 +177,7 @@ function indentBlockEnd(body, fromIndex, lineAt) {
   return last
 }
 
-/** End line of a ruby `def Ã¢â‚¬Â¦ end` block. */
+/** End line of a ruby `def … end` block. */
 function keywordBlockEnd(body, fromIndex, lineAt) {
   const lines = body.split('\n')
   const startLine = lineAt(fromIndex)
@@ -189,10 +213,14 @@ function genericCalls(body, lineAt, declarationLines) {
 }
 
 /** Add a symbol unless the same (name, kind, line) was already recorded. */
-function pushGenericSymbol(symbols, draft) {
+function pushGenericSymbol(symbols, seen, draft) {
   if (draft.name === '' || draft.name === undefined) return
-  const exists = symbols.some((symbol) => symbol.name === draft.name && symbol.kind === draft.kind && symbol.line === draft.line)
-  if (!exists) symbols.push({ ...draft })
+  // A linear scan here is O(symbols^2): a generated 1 MB file has thousands of
+  // declarations and the whole index run would spend minutes proving uniqueness.
+  const key = draft.kind + '\u0000' + draft.name + '\u0000' + draft.line
+  if (seen.has(key)) return
+  seen.add(key)
+  symbols.push({ ...draft })
 }
 
 /** Does `line` fall inside one of the class ranges? */
@@ -233,7 +261,12 @@ function dottedSpecifier(value) {
 function extractWithProfile(text, file, language, profile) {
   const body = profile.hashComments === true ? maskHashComments(text) : maskSlashComments(text)
   const lineAt = genericLineAt(body)
+  const starts = lineAt.starts
+  // Split once: `lines[line - 1]` per symbol is O(1), while splitting inside the
+  // loop is O(files) per symbol and dominates a large-file index.
+  const lines = body.split('\n')
   const symbols = []
+  const seenSymbols = new Set()
   const declarationLines = new Set()
 
   // --- type-ish declarations -------------------------------------------------
@@ -248,13 +281,13 @@ function extractWithProfile(text, file, language, profile) {
         : profile.block === 'keyword'
           ? keywordBlockEnd(body, match.index, lineAt)
           : braceBlockEnd(body, braceFrom(match), lineAt)
-      pushGenericSymbol(symbols, {
+      pushGenericSymbol(symbols, seenSymbols, {
         name,
         kind: rule.label ?? 'Class',
         line,
         endLine,
         scope: [],
-        signature: (body.split('\n')[line - 1] ?? '').trim().slice(0, 200),
+        signature: (lines[line - 1] ?? '').trim().slice(0, 200),
         exported: profile.exported === undefined ? true : profile.exported(body, match.index),
       })
       declarationLines.add(line)
@@ -263,31 +296,61 @@ function extractWithProfile(text, file, language, profile) {
   }
 
   // --- functions / methods ---------------------------------------------------
+  const recordFunction = (name, line, braceIndex, rule) => {
+    const owner = profile.methodsInTypes === false ? undefined : ownerAt(classRanges, line)
+    const endLine = profile.block === 'indent'
+      ? indentBlockEnd(body, braceIndex, lineAt)
+      : profile.block === 'keyword'
+        ? keywordBlockEnd(body, braceIndex, lineAt)
+        : braceBlockEnd(body, braceIndex, lineAt)
+    pushGenericSymbol(symbols, seenSymbols, {
+      name,
+      kind: owner === undefined ? (rule.label ?? 'Function') : 'Method',
+      line,
+      endLine,
+      scope: owner === undefined ? [] : [owner.name],
+      signature: (lines[line - 1] ?? '').trim().slice(0, 200),
+      exported: profile.exported === undefined ? true : profile.exported(body, starts[line - 1] ?? 0),
+      props: owner === undefined ? {} : { owner: owner.name },
+    })
+    declarationLines.add(line)
+  }
+
   for (const rule of profile.functions ?? []) {
     for (const match of body.matchAll(rule.pattern)) {
       const name = match[rule.group ?? 1]
       if (name === undefined || name === '') continue
       if (GENERIC_NON_CALLS.has(name)) continue
-      const line = lineAt(match.index)
-      const owner = profile.methodsInTypes === false ? undefined : ownerAt(classRanges, line)
-      const endLine = profile.block === 'indent'
-        ? indentBlockEnd(body, match.index, lineAt)
-        : profile.block === 'keyword'
-          ? keywordBlockEnd(body, match.index, lineAt)
-          : braceBlockEnd(body, braceFrom(match), lineAt)
-      pushGenericSymbol(symbols, {
-        name,
-        kind: owner === undefined ? (rule.label ?? 'Function') : 'Method',
-        line,
-        endLine,
-        scope: owner === undefined ? [] : [owner.name],
-        signature: (body.split('\n')[line - 1] ?? '').trim().slice(0, 200),
-        exported: profile.exported === undefined ? true : profile.exported(body, match.index),
-        props: owner === undefined ? {} : { owner: owner.name },
-      })
-      declarationLines.add(line)
+      recordFunction(name, lineAt(match.index), braceFrom(match), rule)
     }
   }
+
+  // A wrapped signature keeps its name on the first line and puts the closing
+  // paren (and often the brace) further down. Joining a bounded window with
+  // spaces keeps every offset aligned, so a same-line pattern can see the whole
+  // signature without a newline-crossing quantifier -- those backtrack
+  // catastrophically on generated sources (one 1 MB parser took 28 s).
+  if (profile.block === 'brace') {
+    for (let index = 0; index < lines.length; index += 1) {
+      if (!continuesSignature(lines[index])) continue
+      const window = lines.slice(index, Math.min(lines.length, index + 12)).join(' ')
+      for (const rule of profile.functions ?? []) {
+        rule.pattern.lastIndex = 0
+        const match = rule.pattern.exec(window)
+        rule.pattern.lastIndex = 0
+        if (match === null) continue
+        // The declaration must start on the line that opened the window. An
+        // unanchored rule (`\bfunc ...`) would otherwise re-report a later,
+        // complete declaration and pin it to this line.
+        if (match.index >= lines[index].length) continue
+        const name = match[rule.group ?? 1]
+        if (name === undefined || name === '' || GENERIC_NON_CALLS.has(name)) continue
+        const start = starts[index] ?? 0
+        recordFunction(name, index + 1, start + match.index + match[0].length - 1, rule)
+      }
+    }
+  }
+
 
   const { imports } = collectImports(profile, text, body, lineAt)
   const calls = genericCalls(body, lineAt, declarationLines)
@@ -357,7 +420,7 @@ const RUST_PROFILE = {
   imports: [{ pattern: /^[ \t]*use\s+([\w:]+)/gm, normalize: dottedSpecifier, kind: 'use' }],
   relations: [
     { type: 'IMPLEMENTS', pattern: /\bimpl(?:<[^>]*>)?\s+([A-Za-z_]\w*(?:::\w+)*)\s+for\s+/g },
-    { type: 'INHERITS', pattern: /\btrait\s+[A-Za-z_]\w*\s*:\s*([A-Za-z_][\w\s,:]*)/g, split: true, normalize: dottedSpecifier },
+    { type: 'INHERITS', pattern: /\btrait[ \t]+[A-Za-z_]\w*[ \t]*:[ \t]*([A-Za-z_][\w \t,:]*)/g, split: true, normalize: dottedSpecifier },
   ],
 }
 
@@ -368,16 +431,16 @@ const JAVA_PROFILE = {
     { pattern: /\b(?:public\s+|protected\s+|private\s+)?interface\s+([A-Za-z_]\w*)/g, label: 'Interface' },
     { pattern: /\b(?:public\s+)?enum\s+([A-Za-z_]\w*)/g, label: 'Enum' },
   ],
-  functions: [{ pattern: /\b(?:public\s+|protected\s+|private\s+|static\s+|final\s+|abstract\s+|synchronized\s+|native\s+|default\s+)*[\w<>\[\],.?\s]+\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:throws\s+[\w.,\s]+)?\{/g, label: 'Method' }],
+  functions: [{ pattern: /\b(?:public\s+|protected\s+|private\s+|static\s+|final\s+|abstract\s+|synchronized\s+|native\s+|default\s+)*[\w<>\[\],.? \t]+[ \t]([A-Za-z_]\w*)[ \t]*\([^;{}\n]*\)[ \t]*(?:throws[ \t]+[\w., \t]+)?(?:\n[ \t]*){0,2}\{/g, label: 'Method' }],
   imports: [{ pattern: /^[ \t]*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;/gm, normalize: dottedSpecifier }],
   relations: [
-    { type: 'INHERITS', pattern: /\b(?:class|enum|record)\s+\w+[^{;]*?\bextends\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
-    { type: 'IMPLEMENTS', pattern: /\b(?:class|enum|record)\s+\w+[^{;]*?\bimplements\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
-    { type: 'INHERITS', pattern: /\binterface\s+\w+[^{]*?\bextends\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
+    { type: 'INHERITS', pattern: /\b(?:class|enum|record)[ \t]+\w+[^{;}\n]*?\bextends[ \t]+([A-Za-z_][\w.]*(?:[ \t]*,[ \t]*[A-Za-z_][\w.]*)*)/g, split: true },
+    { type: 'IMPLEMENTS', pattern: /\b(?:class|enum|record)[ \t]+\w+[^{;}\n]*?\bimplements[ \t]+([A-Za-z_][\w.]*(?:[ \t]*,[ \t]*[A-Za-z_][\w.]*)*)/g, split: true },
+    { type: 'INHERITS', pattern: /\binterface[ \t]+\w+[^{}\n]*?\bextends[ \t]+([A-Za-z_][\w.]*(?:[ \t]*,[ \t]*[A-Za-z_][\w.]*)*)/g, split: true },
   ],
 }
 
-/** Kotlin/Swift heritage lists look like `Base(), Store` Ã¢â‚¬â€ drop the call. */
+/** Kotlin/Swift heritage lists look like `Base(), Store` — drop the call. */
 function stripCallParens(value) {
   return String(value).replace(/\([^)]*\)/g, '').trim()
 }
@@ -393,8 +456,8 @@ const KOTLIN_PROFILE = {
   functions: [{ pattern: /\bfun\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?([A-Za-z_]\w*)\s*\(/g, label: 'Function' }],
   imports: [{ pattern: /^[ \t]*import\s+([\w.]+(?:\.\*)?)/gm, normalize: dottedSpecifier }],
   relations: [
-    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\bclass\s+\w+[^{]*?:\s*([A-Za-z_][\w.<>]*(?:\s*\([^)]*\))?(?:\s*,\s*[A-Za-z_][\w.<>]*(?:\s*\([^)]*\))?)*)/g, split: true, normalize: stripCallParens },
-    { type: 'INHERITS', pattern: /\binterface\s+\w+\s*:\s*([A-Za-z_][\w.,\s]*)/g, split: true },
+    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\bclass[ \t]+\w+[^{}\n]*?:[ \t]*([A-Za-z_][\w.<>]*(?:[ \t]*\([^)\n]*\))?(?:[ \t]*,[ \t]*[A-Za-z_][\w.<>]*(?:[ \t]*\([^)\n]*\))?)*)/g, split: true, normalize: stripCallParens },
+    { type: 'INHERITS', pattern: /\binterface[ \t]+\w+[ \t]*:[ \t]*([A-Za-z_][\w., \t]*)/g, split: true },
   ],
 }
 
@@ -406,11 +469,11 @@ const CSHARP_PROFILE = {
     { pattern: /\b(?:public\s+|internal\s+)*enum\s+([A-Za-z_]\w*)/g, label: 'Enum' },
     { pattern: /\bstruct\s+([A-Za-z_]\w*)/g, label: 'Struct' },
   ],
-  functions: [{ pattern: /\b(?:public\s+|private\s+|protected\s+|internal\s+|static\s+|virtual\s+|override\s+|async\s+|sealed\s+|partial\s+)*[\w<>\[\],.?\s]+\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{/g, label: 'Method' }],
+  functions: [{ pattern: /\b(?:public\s+|private\s+|protected\s+|internal\s+|static\s+|virtual\s+|override\s+|async\s+|sealed\s+|partial\s+)*[\w<>\[\],.? \t]+[ \t]([A-Za-z_]\w*)[ \t]*\([^;{}\n]*\)[ \t]*(?:\n[ \t]*){0,2}\{/g, label: 'Method' }],
   imports: [{ pattern: /^[ \t]*using\s+(?:static\s+)?([\w.]+)\s*;/gm, normalize: dottedSpecifier }],
   relations: [
-    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\b(?:class|record|struct)\s+\w+[^{:;]*?:\s*([A-Za-z_][\w.<>]*(?:\s*,\s*[A-Za-z_][\w.<>]*)*)/g, split: true },
-    { type: 'INHERITS', pattern: /\binterface\s+\w+\s*:\s*([A-Za-z_][\w.,\s]*)/g, split: true },
+    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\b(?:class|record|struct)[ \t]+\w+[^{:;}\n]*?:[ \t]*([A-Za-z_][\w.<>]*(?:[ \t]*,[ \t]*[A-Za-z_][\w.<>]*)*)/g, split: true },
+    { type: 'INHERITS', pattern: /\binterface[ \t]+\w+[ \t]*:[ \t]*([A-Za-z_][\w., \t]*)/g, split: true },
   ],
 }
 
@@ -420,13 +483,13 @@ const CPP_PROFILE = {
     { pattern: /\b(?:class|struct)\s+([A-Za-z_]\w*)/g, label: 'Class' },
     { pattern: /\bnamespace\s+([A-Za-z_]\w*)/g, label: 'Module' },
   ],
-  functions: [{ pattern: /^[ \t]*(?:template\s*<[^>]*>\s*)?[\w:<>,*& \t]+?\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?\{/gm, label: 'Function' }],
+  functions: [{ pattern: /^[ \t]*(?:template[ \t]*<[^>\n]*>[ \t]*)?[\w:<>,*& \t]+?\b([A-Za-z_]\w*)[ \t]*\([^;{}\n]*\)[ \t]*(?:const[ \t]*)?(?:\n[ \t]*){0,2}\{/gm, label: 'Function' }],
   imports: [
     { pattern: /^[ \t]*#\s*include\s+[<"]([^>"]+)[>"]/gm, kind: 'include' },
     { pattern: /^[ \t]*(?:using|import)\s+([\w.]+)\s*;/gm, normalize: dottedSpecifier },
   ],
   relations: [
-    { type: 'INHERITS', pattern: /\b(?:class|struct)\s+\w+\s*:\s*(?:public|protected|private|virtual)?\s*([A-Za-z_][\w:,\s]*)/g, split: true },
+    { type: 'INHERITS', pattern: /\b(?:class|struct)[ \t]+\w+[ \t]*:[ \t]*(?:public|protected|private|virtual)?[ \t]*([A-Za-z_][\w:, \t]*)/g, split: true },
   ],
 }
 
@@ -441,7 +504,7 @@ const PHP_PROFILE = {
   imports: [{ pattern: /^[ \t]*use\s+([\w\\]+)/gm, normalize: (value) => String(value).replace(/\\/g, '.') }],
   relations: [
     { type: 'INHERITS', pattern: /\bclass\s+\w+\s+extends\s+([\w\\]+)/g, normalize: (value) => String(value).replace(/\\/g, '.') },
-    { type: 'IMPLEMENTS', pattern: /\b(?:class|enum)\s+\w+[^{]*?\bimplements\s+([\w\\,\s]+)/g, split: true },
+    { type: 'IMPLEMENTS', pattern: /\b(?:class|enum)[ \t]+\w+[^{}\n]*?\bimplements[ \t]+([\w\\, \t]+)/g, split: true },
   ],
 }
 
@@ -476,7 +539,7 @@ const SWIFT_PROFILE = {
   functions: [{ pattern: /\bfunc\s+([A-Za-z_]\w*)/g, label: 'Function' }],
   imports: [{ pattern: /^[ \t]*import\s+([\w.]+)/gm, kind: 'import' }],
   relations: [
-    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\b(?:class|struct|enum|extension)\s+\w+[^{]*?:\s*([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
+    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\b(?:class|struct|enum|extension)[ \t]+\w+[^{}\n]*?:[ \t]*([A-Za-z_][\w.]*(?:[ \t]*,[ \t]*[A-Za-z_][\w.]*)*)/g, split: true },
   ],
 }
 

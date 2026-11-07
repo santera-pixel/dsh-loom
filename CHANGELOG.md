@@ -1,0 +1,69 @@
+# Changelog
+
+All notable changes to Loom are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] — 2026-11-07
+
+First release. Loom is a native DeepSeek Harness plugin (host half + React panel) that indexes a
+repository into a persistent graph and exposes it to the agent through 17 tools and to humans
+through a nine-tab panel.
+
+### Added
+
+- **Graph engine**: 28 node labels, 36 edge types, stable qualified-name identity, merging
+  `addNode` (existing properties win), deduplicating `addEdge`.
+- **Indexing pipeline**: repository walker with skip/allow rules (including `.github/workflows`,
+  `.gitlab`, `.circleci`, `.devcontainer`), per-file extractors, resolver, atomic store.
+- **12 language extractors**: JavaScript/TypeScript (incl. JSX/TSX), Python, Go, Rust, Java, Kotlin,
+  C#, C/C++, PHP, Ruby, Swift — symbols with line spans, imports, call sites, and heritage/usage
+  relations.
+- **Markdown**: `Section` nodes with real `endLine` spans, relative links as `REFERENCES_FILE`,
+  inline code spans as `MENTIONS`.
+- **Infrastructure extractors**: Dockerfile, docker-compose, Kubernetes, Kustomize, Helm,
+  Terraform/HCL, Makefile, GitHub Actions, GitLab CI, Ansible — backed by a dependency-free YAML
+  subset parser with line numbers.
+- **Manifest awareness**: `package.json`, `tsconfig.json` (incl. `paths` aliases), `pyproject.toml`,
+  `go.mod`, `Cargo.toml`, `pom.xml`; declared dependencies become versioned `Package` nodes.
+- **Query layer**: weighted `search_graph`, `get_file_outline`, `get_code_snippet`, `search_code`,
+  read-only openCypher subset, `trace_path` (8 modes), `detect_changes`, `compare_graphs`,
+  `get_architecture`, `check_index_coverage`, `ingest_traces`, `manage_adr`.
+- **Panel**: overview, search, outline, trace, architecture, graph (SVG force layout), schema,
+  ADR, and settings tabs; sidebar entry with disposal on unload.
+- **Persistence**: revision-tracked registry, serialised write queue, atomic write + fsync,
+  corrupt-file quarantine, LRU graph cache.
+- **Tests**: 13 suites, 780 checks — including hostile inputs, a real-repo end-to-end index, a
+  jsdom GUI suite that mounts the real client bundle, and a per-language performance budget.
+- **Docs and screenshots**: `README.md` with nine real panel screenshots rendered from the shipped
+  client bundle (`scripts/preview.mjs` + `scripts/shots.mjs`), `docs/internals.md` for the pipeline,
+  identity rules, edge vocabulary and failure modes, and `scripts/verify-package.mjs` to prove the
+  packed tarball mounts, indexes and unmounts cleanly.
+
+### Fixed
+
+- `/code` and `/snippet` (routes and tools) returned a `Promise` instead of its value because the
+  async query functions were not awaited.
+- `/outline` bypassed `outlineFile` and leaked the `File` node into the symbol list.
+- Call sites that shared a line with a declaration were dropped from `CALLS`.
+- **Catastrophic regex backtracking** in the generic C-family profiles: a 1 MB vendored
+  `parser.c` took 28.7 s (97 % of it in one RegExp). Newline-crossing quantifiers were replaced by
+  same-line classes plus a bounded wrapped-signature pass; full-repository indexing dropped from
+  316.9 s to 8.95 s on the reference repository while extracting *more* functions than before.
+- O(n²) symbol dedupe and per-symbol `split('\n')` in the generic engine.
+- A `.github` walker hole that indexed issue templates; only `workflows` and `actions` are walked.
+- Mojibake and a BOM in package metadata that broke validation on install.
+- Panel layout: the shared form primitive was a column, so search/trace/cypher inputs stretched to
+  220 px tall; the form is now a row with an explicit `.is-column` variant for the index/settings
+  forms, and the duplicate `.dsh-loom-list-row` column rule that flattened every result row is gone.
+- Overview showed a "recovered from a damaged store file" banner on a clean store, because an empty
+  recovery string was treated as an incident.
+- "Largest files" always printed "0 nodes"; the panel now reads the `count` field the host sends,
+  and the GUI suite pins the rendering so the fixture cannot drift again.
+
+### Known limitations
+
+See [docs/internals.md](docs/internals.md#limits-and-failure-modes). The short version: regex
+extraction is heuristic, names must match exactly one declaration to resolve, YAML support is a
+deliberate subset, there is no incremental re-index, and 16 of the 36 edge types are reserved
+vocabulary rather than emitted facts.

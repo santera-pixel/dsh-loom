@@ -49,7 +49,7 @@ const ROUTES = {
   '/dsh-loom/projects/p1': {
     project: PROJECT,
     run: { id: 'r1', phase: 'done', filesDone: 3, filesTotal: 3, symbols: 9, nodes: 12, edges: 20 },
-    stats: { nodes: 12, edges: 20, symbols: 9, files: 3, byLabel: { Function: 2, File: 2, Project: 1 }, byType: { CALLS: 1, DEFINES: 2 }, topFiles: [{ file: 'src/a.js', nodes: 4 }] },
+    stats: { nodes: 12, edges: 20, symbols: 9, files: 3, byLabel: { Function: 2, File: 2, Project: 1 }, byType: { CALLS: 1, DEFINES: 2 }, topFiles: [{ file: 'src/a.js', count: 4 }] },
     schema: {
       version: 1,
       labels: ['File', 'Function', 'Project'],
@@ -204,6 +204,7 @@ try {
   checker.check('header renders the product name', text().includes('Loom'))
   checker.check('overview lists the indexed project', text().includes('demo'))
   checker.check('overview shows node totals', text().includes('12'))
+checker.check('overview renders per-file counts from stats.topFiles', text().includes('4 nodes'))
 
   clickTab('Search')
   await flush()

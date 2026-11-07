@@ -2,8 +2,6 @@
 // Appended to BASE_CSS at injection time; same rules apply: theme tokens only.
 
 const VIEW_CSS = `
-.dsh-loom-list-row { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
-.dsh-loom-list-row:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsh-loom-list-row.is-selected { background: var(--dsw-alias-bg-layer-2); outline: 1px solid var(--dsw-alias-border-l2); }
 .dsh-loom-code { margin: 6px 0 0; padding: 10px 12px; max-height: 340px; overflow: auto; border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1);

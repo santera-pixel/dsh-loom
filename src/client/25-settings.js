@@ -56,7 +56,7 @@ function SettingsView({ store, state }) {
 
   return h(
     'form',
-    { className: 'dsh-loom-form', onSubmit: save },
+    { className: 'dsh-loom-form is-column', onSubmit: save },
     h(
       'div',
       { className: 'dsh-loom-field' },

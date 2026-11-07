@@ -1,7 +1,7 @@
 {
   "name": "dsh-loom",
-  "version": "0.1.1",
-  "description": "Codebase memory for the DSH Web GUI: a persistent, queryable code intelligence graph (symbols, calls, imports, infra, docs) built natively inside DeepSeek Harness â€” 17 agent tools plus a Lens-style panel. No external binaries, no MCP bridge.",
+  "version": "1.0.0",
+  "description": "Loom: codebase memory for the DSH Web GUI. A persistent, queryable code intelligence graph (symbols, calls, imports, infra, docs) built natively inside DeepSeek Harness, with 17 agent tools and a Lens-style panel. No external binaries, no MCP bridge.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -15,12 +15,15 @@
   },
   "files": [
     "lib/**/*.js",
-    "src",
+    "src/**/*.js",
     "locale/*.json",
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "CHANGELOG.md",
+    "docs/internals.md",
+    "LICENSE",
+    "docs/media/*.png"
   ],
   "dsh": {
     "bundle": {
@@ -42,13 +45,12 @@
     "test": "node build.mjs && node tests/run.mjs"
   },
   "keywords": [
-    "dsh",
-    "deepseek-harness",
     "dsh-plugin",
-    "loom",
+    "deepseek-harness",
+    "cordis",
+    "codebase-memory",
     "code-intelligence",
-    "code-graph",
-    "knowledge-graph"
+    "graph"
   ],
   "author": "santera-pixel",
   "license": "MIT",
@@ -59,6 +61,13 @@
     "jsdom": "^31.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/santera-pixel/dsh-loom.git"
+  },
+  "homepage": "https://github.com/santera-pixel/dsh-loom#readme",
+  "bugs": {
+    "url": "https://github.com/santera-pixel/dsh-loom/issues"
   }
 }
-

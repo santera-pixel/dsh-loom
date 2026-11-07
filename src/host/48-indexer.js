@@ -146,7 +146,7 @@ async function executeIndex(store, project, run) {
   const extracts = new Map()
   await mapPool(walked.files, EXTRACT_CONCURRENCY, async (entry) => {
     if (run.signal.cancelled === true) return
-    if (!hasExtractor(entry.language)) {
+    if (!hasExtractor(entry.language, entry.rel)) {
       run.filesDone += 1
       return
     }

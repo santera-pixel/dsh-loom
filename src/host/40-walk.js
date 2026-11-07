@@ -102,6 +102,30 @@ const ALWAYS_SKIP_FILES = new Set([
   'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'composer.lock', 'Cargo.lock', 'poetry.lock',
 ])
 
+/**
+ * Hidden directories that carry the repository's contract rather than noise.
+ * `.github` is filtered further: only the workflow and action folders inside it
+ * are infrastructure, the issue templates are not.
+ */
+const HIDDEN_DIRECTORIES = new Set(['.github', '.gitlab', '.circleci', '.devcontainer'])
+
+/** Dotfiles that describe CI or the build environment. */
+const HIDDEN_FILE_PATTERN = /^\.(gitlab-ci|travis|drone|pre-commit-config)\.ya?ml$|^\.env\.(example|sample|template)$/i
+
+/**
+ * Should this directory be walked?
+ *
+ * Hidden directories are noise by default, with the exception of the CI config
+ * folders, and inside `.github` only `workflows`/`actions` are infrastructure --
+ * issue templates and funding files are not part of the codebase's contract.
+ */
+function allowDirectory(parentRel, name) {
+  const parentBase = parentRel.slice(parentRel.lastIndexOf('/') + 1)
+  if (parentBase === '.github') return name === 'workflows' || name === 'actions'
+  if (!name.startsWith('.')) return true
+  return HIDDEN_DIRECTORIES.has(name)
+}
+
 /** Is this entry a test file (used when a project excludes tests)? */
 function looksLikeTest(relPath) {
   const lower = relPath.toLowerCase()
@@ -153,7 +177,7 @@ async function walkRepository(options) {
         continue
       }
       if (entry.isDirectory()) {
-        if (name.startsWith('.') && settings.includeHidden !== true) continue
+        if (settings.includeHidden !== true && !allowDirectory(current.rel, name)) continue
         if (ALWAYS_SKIP_DIRECTORIES.has(name)) continue
         if (isExcluded(`${rel}/`)) continue
         if (current.depth >= 32) {
@@ -166,7 +190,7 @@ async function walkRepository(options) {
       }
       if (!entry.isFile()) continue
       if (ALWAYS_SKIP_FILES.has(name)) continue
-      if (name.startsWith('.') && settings.includeHidden !== true) continue
+      if (name.startsWith('.') && settings.includeHidden !== true && !HIDDEN_FILE_PATTERN.test(name)) continue
       if (isExcluded(rel)) continue
       if (settings.indexTests === false && looksLikeTest(rel)) continue
       if (files.length >= maxFiles) {
