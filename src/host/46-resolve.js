@@ -227,10 +227,7 @@ function buildGraph(input) {
       )
       if (owner === undefined) continue
       let target = byName.get(call.name)?.[0]?.node
-      if (target === undefined) {
-        const globalMatches = graph.nodesNamed(call.name)
-        if (globalMatches.length === 1) target = globalMatches[0]
-      }
+      if (target === undefined) target = resolveSymbolByName(graph, call.name)
       if (target === undefined) {
         report.unresolvedCalls.push({ file: rel, line: call.line, name: call.name })
         continue
@@ -265,10 +262,7 @@ function buildGraph(input) {
       )
       const from = owner !== undefined ? owner.node : fileNode
       let to = localSymbols.find((entry) => entry.symbol.name === target)?.node
-      if (to === undefined) {
-        const matches = graph.nodesNamed(target)
-        if (matches.length === 1) to = matches[0]
-      }
+      if (to === undefined) to = resolveSymbolByName(graph, target)
       if (to === undefined || to.id === from.id) {
         report.unresolvedRelations.push({ file: rel, line, type, target })
         continue
@@ -284,8 +278,21 @@ function buildGraph(input) {
   return { graph, report }
 }
 
-/** Try to resolve a relative import to an indexed file. */
-function resolveRelativeFile(fileNodes, lowerFileMap, fromFile, specifier) {
+/**
+ * Resolve a bare name to a declaration.
+ *
+ * Containers (a Package named after an imported module, a File named after its
+ * basename) share the namespace of real symbols, so a name like `Base` can be
+ * both a class and a package. Only declarations count, and only when exactly
+ * one declaration matches.
+ */
+function resolveSymbolByName(graph, name) {
+  const CONTAINER_LABELS = new Set(['Project', 'Folder', 'File', 'Package'])
+  const matches = graph.nodesNamed(name).filter((node) => !CONTAINER_LABELS.has(node.label))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+/** Try to resolve a relative import to an indexed file. */function resolveRelativeFile(fileNodes, lowerFileMap, fromFile, specifier) {
   const base = joinPosix(dirnamePosix(fromFile), specifier)
   const candidates = [base]
   for (const extension of RESOLVE_EXTENSIONS) candidates.push(`${base}${extension}`)

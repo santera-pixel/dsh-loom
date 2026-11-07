@@ -1,0 +1,527 @@
+﻿// Loom host half Ã¢â‚¬â€ generic extractors for the brace/indent languages.
+//
+// Nine languages, one engine. A profile supplies the patterns that actually
+// differ (class keywords, function keywords, block style, import syntax); the
+// engine supplies comment masking, block ends, scope chains, call sites and
+// relations. Keeping one engine means every extractor honours the same
+// contract in `docs/CONTRACTS.md` and a bug fixed once is fixed everywhere.
+
+/** Keywords that look like calls but are control flow, not call sites. */
+const GENERIC_NON_CALLS = new Set([
+  'if', 'for', 'while', 'switch', 'catch', 'return', 'function', 'func', 'fn', 'def', 'class', 'struct',
+  'enum', 'interface', 'trait', 'impl', 'new', 'super', 'this', 'self', 'typeof', 'sizeof', 'case',
+  'when', 'unless', 'elif', 'elseif', 'while', 'do', 'try', 'except', 'raise', 'throw', 'await',
+  'delete', 'in', 'of', 'match', 'select', 'go', 'defer', 'guard', 'where', 'using', 'lock', 'with',
+  'import', 'include', 'package', 'namespace', 'public', 'private', 'protected', 'internal', 'override',
+])
+
+/** Mask `//` and `/* Ã¢â‚¬Â¦ *\/` comments while preserving byte offsets and newlines. */
+function maskSlashComments(text) {
+  let output = ''
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    const next = text[index + 1]
+    if (char === '/' && next === '/') {
+      const end = text.indexOf('\n', index)
+      const stop = end === -1 ? text.length : end
+      output += ' '.repeat(stop - index)
+      index = stop
+      continue
+    }
+    if (char === '/' && next === '*') {
+      const end = text.indexOf('*/', index + 2)
+      const stop = end === -1 ? text.length : end + 2
+      output += text.slice(index, stop).replace(/[^\n]/g, ' ')
+      index = stop
+      continue
+    }
+    output += char
+    index += 1
+  }
+  return output
+}
+
+/** Mask `#` line comments (python, ruby, shell); keeps offsets. */
+function maskHashComments(text) {
+  let output = ''
+  let index = 0
+  let inString = ''
+  while (index < text.length) {
+    const char = text[index]
+    if (inString !== '') {
+      output += char
+      if (char === '\\' && index + 1 < text.length) {
+        output += text[index + 1]
+        index += 2
+        continue
+      }
+      if (char === inString) inString = ''
+      index += 1
+      continue
+    }
+    if (char === '"' || char === "'") {
+      inString = char
+      output += char
+      index += 1
+      continue
+    }
+    if (char === '#') {
+      const end = text.indexOf('\n', index)
+      const stop = end === -1 ? text.length : end
+      output += ' '.repeat(stop - index)
+      index = stop
+      continue
+    }
+    output += char
+    index += 1
+  }
+  return output
+}
+
+/** Index -> 1-based line number, using the masked body (same offsets as text). */
+function genericLineAt(text) {
+  const starts = [0]
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === '\n') starts.push(index + 1)
+  }
+  return (offset) => {
+    let low = 0
+    let high = starts.length - 1
+    while (low < high) {
+      const mid = (low + high + 1) >> 1
+      if (starts[mid] <= offset) low = mid
+      else high = mid - 1
+    }
+    return low + 1
+  }
+}
+
+/** End line of a `{ Ã¢â‚¬Â¦ }` block starting at or after `fromIndex`. */
+function braceBlockEnd(body, fromIndex, lineAt) {
+  const open = body.indexOf('{', fromIndex)
+  // A declaration without a body (`class Foo;`) must not borrow the next
+  // block's braces: anything further than a line or two away is not "its" block.
+  if (open === -1 || open - fromIndex > 400) return lineAt(fromIndex)
+  let depth = 0
+  for (let index = open; index < body.length; index += 1) {
+    const char = body[index]
+    if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return lineAt(index)
+    }
+  }
+  return lineAt(body.length - 1 < 0 ? 0 : body.length - 1)
+}
+
+/** Offset to start searching for a match's block brace from. */
+function braceFrom(match) {
+  return match[0].endsWith('{') ? match.index + match[0].length - 1 : match.index
+}
+
+/** End line of an indentation block (python) starting at `fromIndex`. */
+function indentBlockEnd(body, fromIndex, lineAt) {
+  const lines = body.split('\n')
+  const startLine = lineAt(fromIndex)
+  const lineText = lines[startLine - 1] ?? ''
+  let baseIndent = 0
+  while (baseIndent < lineText.length && (lineText[baseIndent] === ' ' || lineText[baseIndent] === '\t')) baseIndent += 1
+  const start = fromIndex === 0 ? 0 : body.lastIndexOf('\n', fromIndex - 1)
+  let offset = start < 0 ? 0 : start
+  let last = startLine
+  let first = true
+  for (let index = startLine; index < lines.length; index += 1) {
+    const line = lines[index]
+    const trimmed = line.trim()
+    if (first) {
+      first = false
+      last = index + 1
+      offset += line.length + 1
+      continue
+    }
+    if (trimmed === '') {
+      offset += line.length + 1
+      continue
+    }
+    let indent = 0
+    while (indent < line.length && (line[indent] === ' ' || line[indent] === '\t')) indent += 1
+    if (indent <= baseIndent) return last
+    last = index + 1
+    offset += line.length + 1
+  }
+  return last
+}
+
+/** End line of a ruby `def Ã¢â‚¬Â¦ end` block. */
+function keywordBlockEnd(body, fromIndex, lineAt) {
+  const lines = body.split('\n')
+  const startLine = lineAt(fromIndex)
+  const lineText = lines[startLine - 1] ?? ''
+  let baseIndent = 0
+  while (baseIndent < lineText.length && (lineText[baseIndent] === ' ' || lineText[baseIndent] === '\t')) baseIndent += 1
+  for (let index = startLine; index < lines.length; index += 1) {
+    const line = lines[index]
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    let indent = 0
+    while (indent < line.length && (line[indent] === ' ' || line[indent] === '\t')) indent += 1
+    if (trimmed === 'end' && indent <= baseIndent) return index + 1
+  }
+  return lines.length
+}
+
+/** Collect call sites; declaration lines and control-flow keywords are skipped. */
+function genericCalls(body, lineAt, declarationLines) {
+  const calls = []
+  const seen = new Set()
+  for (const match of body.matchAll(/\b([A-Za-z_][\w$]*)\s*\(/g)) {
+    const name = match[1]
+    if (GENERIC_NON_CALLS.has(name)) continue
+    const line = lineAt(match.index)
+    if (declarationLines.has(line)) continue
+    const key = `${name}:${line}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    calls.push({ name, line, kind: match[0].startsWith('new ') ? 'construct' : 'call' })
+  }
+  return calls
+}
+
+/** Add a symbol unless the same (name, kind, line) was already recorded. */
+function pushGenericSymbol(symbols, draft) {
+  if (draft.name === '' || draft.name === undefined) return
+  const exists = symbols.some((symbol) => symbol.name === draft.name && symbol.kind === draft.kind && symbol.line === draft.line)
+  if (!exists) symbols.push({ ...draft })
+}
+
+/** Does `line` fall inside one of the class ranges? */
+function ownerAt(ranges, line) {
+  let owner
+  for (const range of ranges) {
+    if (line >= range.line && line <= range.endLine) {
+      if (owner === undefined || range.line >= owner.line) owner = range
+    }
+  }
+  return owner
+}
+
+/** Extract imports as `{specifier, line, kind}` with a per-language function. */
+function collectImports(profile, text, body, lineAt) {
+  const imports = []
+  for (const rule of profile.imports ?? []) {
+    for (const match of text.matchAll(rule.pattern)) {
+      const raw = match[rule.group ?? 1]
+      if (raw === undefined || raw === '') continue
+      for (const specifier of rule.split === true ? raw.split(/[,\s]+/).filter(Boolean) : [raw]) {
+        imports.push({ specifier: rule.normalize === undefined ? specifier : rule.normalize(specifier), line: lineAt(match.index), kind: rule.kind ?? 'import' })
+      }
+    }
+  }
+  return { imports, body, lineAt }
+}
+
+/** Normalise a dotted/`::` module name to a stable specifier. */
+function dottedSpecifier(value) {
+  return String(value).replace(/::/g, '.').replace(/\\\\/g, '.').replace(/^\.+/, '')
+}
+
+/**
+ * Run one profile over a file.
+ * @returns {{ language, file, symbols, imports, calls, relations }}
+ */
+function extractWithProfile(text, file, language, profile) {
+  const body = profile.hashComments === true ? maskHashComments(text) : maskSlashComments(text)
+  const lineAt = genericLineAt(body)
+  const symbols = []
+  const declarationLines = new Set()
+
+  // --- type-ish declarations -------------------------------------------------
+  const classRanges = []
+  for (const rule of profile.types ?? []) {
+    for (const match of body.matchAll(rule.pattern)) {
+      const name = match[rule.group ?? 1]
+      if (name === undefined) continue
+      const line = lineAt(match.index)
+      const endLine = profile.block === 'indent'
+        ? indentBlockEnd(body, match.index, lineAt)
+        : profile.block === 'keyword'
+          ? keywordBlockEnd(body, match.index, lineAt)
+          : braceBlockEnd(body, braceFrom(match), lineAt)
+      pushGenericSymbol(symbols, {
+        name,
+        kind: rule.label ?? 'Class',
+        line,
+        endLine,
+        scope: [],
+        signature: (body.split('\n')[line - 1] ?? '').trim().slice(0, 200),
+        exported: profile.exported === undefined ? true : profile.exported(body, match.index),
+      })
+      declarationLines.add(line)
+      classRanges.push({ name, line, endLine })
+    }
+  }
+
+  // --- functions / methods ---------------------------------------------------
+  for (const rule of profile.functions ?? []) {
+    for (const match of body.matchAll(rule.pattern)) {
+      const name = match[rule.group ?? 1]
+      if (name === undefined || name === '') continue
+      if (GENERIC_NON_CALLS.has(name)) continue
+      const line = lineAt(match.index)
+      const owner = profile.methodsInTypes === false ? undefined : ownerAt(classRanges, line)
+      const endLine = profile.block === 'indent'
+        ? indentBlockEnd(body, match.index, lineAt)
+        : profile.block === 'keyword'
+          ? keywordBlockEnd(body, match.index, lineAt)
+          : braceBlockEnd(body, braceFrom(match), lineAt)
+      pushGenericSymbol(symbols, {
+        name,
+        kind: owner === undefined ? (rule.label ?? 'Function') : 'Method',
+        line,
+        endLine,
+        scope: owner === undefined ? [] : [owner.name],
+        signature: (body.split('\n')[line - 1] ?? '').trim().slice(0, 200),
+        exported: profile.exported === undefined ? true : profile.exported(body, match.index),
+        props: owner === undefined ? {} : { owner: owner.name },
+      })
+      declarationLines.add(line)
+    }
+  }
+
+  const { imports } = collectImports(profile, text, body, lineAt)
+  const calls = genericCalls(body, lineAt, declarationLines)
+  const relations = []
+  for (const rule of profile.relations ?? []) {
+    for (const match of body.matchAll(rule.pattern)) {
+      const target = match[rule.group ?? 1]
+      if (target === undefined || target === '') continue
+      const parts = rule.split === true ? target.split(',').map((entry) => entry.trim()).filter(Boolean) : [target]
+      parts.forEach((entry, index) => {
+        const part = rule.normalize === undefined ? entry : rule.normalize(entry)
+        if (part === '') return
+        // `class X extends A implements B, C` yields one capture; the first
+        // entry is heritage and the rest are contracts, so a rule can name both.
+        relations.push({ type: index === 0 && rule.firstType !== undefined ? rule.firstType : rule.type, target: part, line: lineAt(match.index) })
+      })
+    }
+  }
+
+  return {
+    language,
+    file,
+    symbols: symbols.sort((left, right) => left.line - right.line || left.name.localeCompare(right.name)),
+    imports,
+    calls,
+    relations,
+  }
+}
+
+// ----------------------------------------------------------------- profiles
+
+const PYTHON_PROFILE = {
+  block: 'indent',
+  hashComments: true,
+  types: [{ pattern: /\bclass\s+([A-Za-z_]\w*)/g, label: 'Class' }],
+  functions: [{ pattern: /\b(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/g, label: 'Function' }],
+  imports: [
+    { pattern: /^[ \t]*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)/gm, split: true, normalize: dottedSpecifier },
+    { pattern: /^[ \t]*from\s+([\w.]+)\s+import\b/gm, normalize: dottedSpecifier },
+  ],
+  relations: [
+    { type: 'INHERITS', pattern: /\bclass\s+[A-Za-z_]\w*\s*\(([^)]*)\)/g, split: true },
+    { type: 'DECORATES', pattern: /^[ \t]*@([A-Za-z_][\w.]*)/gm },
+  ],
+}
+
+const GO_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\btype\s+([A-Za-z_]\w*)\s+struct\b/g, label: 'Class' },
+    { pattern: /\btype\s+([A-Za-z_]\w*)\s+interface\b/g, label: 'Interface' },
+  ],
+  functions: [{ pattern: /\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/g, label: 'Function' }],
+  imports: [{ pattern: /^[ \t]*(?:[\w.]+\s+)?"([\w./\-]+)"\s*$/gm, kind: 'import' }],
+  relations: [],
+}
+
+const RUST_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:pub\s+)?struct\s+([A-Za-z_]\w*)/g, label: 'Struct' },
+    { pattern: /\b(?:pub\s+)?enum\s+([A-Za-z_]\w*)/g, label: 'Enum' },
+    { pattern: /\b(?:pub\s+)?trait\s+([A-Za-z_]\w*)/g, label: 'Trait' },
+    { pattern: /\b(?:pub\s+)?mod\s+([A-Za-z_]\w*)/g, label: 'Module' },
+  ],
+  functions: [{ pattern: /\b(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/g, label: 'Function' }],
+  imports: [{ pattern: /^[ \t]*use\s+([\w:]+)/gm, normalize: dottedSpecifier, kind: 'use' }],
+  relations: [
+    { type: 'IMPLEMENTS', pattern: /\bimpl(?:<[^>]*>)?\s+([A-Za-z_]\w*(?:::\w+)*)\s+for\s+/g },
+    { type: 'INHERITS', pattern: /\btrait\s+[A-Za-z_]\w*\s*:\s*([A-Za-z_][\w\s,:]*)/g, split: true, normalize: dottedSpecifier },
+  ],
+}
+
+const JAVA_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:public\s+|protected\s+|private\s+)?(?:abstract\s+|final\s+|static\s+|sealed\s+|non-sealed\s+)*(?:class|record)\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\b(?:public\s+|protected\s+|private\s+)?interface\s+([A-Za-z_]\w*)/g, label: 'Interface' },
+    { pattern: /\b(?:public\s+)?enum\s+([A-Za-z_]\w*)/g, label: 'Enum' },
+  ],
+  functions: [{ pattern: /\b(?:public\s+|protected\s+|private\s+|static\s+|final\s+|abstract\s+|synchronized\s+|native\s+|default\s+)*[\w<>\[\],.?\s]+\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:throws\s+[\w.,\s]+)?\{/g, label: 'Method' }],
+  imports: [{ pattern: /^[ \t]*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;/gm, normalize: dottedSpecifier }],
+  relations: [
+    { type: 'INHERITS', pattern: /\b(?:class|enum|record)\s+\w+[^{;]*?\bextends\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
+    { type: 'IMPLEMENTS', pattern: /\b(?:class|enum|record)\s+\w+[^{;]*?\bimplements\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
+    { type: 'INHERITS', pattern: /\binterface\s+\w+[^{]*?\bextends\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
+  ],
+}
+
+/** Kotlin/Swift heritage lists look like `Base(), Store` Ã¢â‚¬â€ drop the call. */
+function stripCallParens(value) {
+  return String(value).replace(/\([^)]*\)/g, '').trim()
+}
+
+const KOTLIN_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:data\s+|sealed\s+|abstract\s+|open\s+|internal\s+|private\s+)*class\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\binterface\s+([A-Za-z_]\w*)/g, label: 'Interface' },
+    { pattern: /\bobject\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\benum\s+class\s+([A-Za-z_]\w*)/g, label: 'Enum' },
+  ],
+  functions: [{ pattern: /\bfun\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?([A-Za-z_]\w*)\s*\(/g, label: 'Function' }],
+  imports: [{ pattern: /^[ \t]*import\s+([\w.]+(?:\.\*)?)/gm, normalize: dottedSpecifier }],
+  relations: [
+    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\bclass\s+\w+[^{]*?:\s*([A-Za-z_][\w.<>]*(?:\s*\([^)]*\))?(?:\s*,\s*[A-Za-z_][\w.<>]*(?:\s*\([^)]*\))?)*)/g, split: true, normalize: stripCallParens },
+    { type: 'INHERITS', pattern: /\binterface\s+\w+\s*:\s*([A-Za-z_][\w.,\s]*)/g, split: true },
+  ],
+}
+
+const CSHARP_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:public\s+|internal\s+|private\s+|protected\s+|sealed\s+|abstract\s+|static\s+|partial\s+)*(?:class|record)\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\b(?:public\s+|internal\s+|partial\s+)*interface\s+([A-Za-z_]\w*)/g, label: 'Interface' },
+    { pattern: /\b(?:public\s+|internal\s+)*enum\s+([A-Za-z_]\w*)/g, label: 'Enum' },
+    { pattern: /\bstruct\s+([A-Za-z_]\w*)/g, label: 'Struct' },
+  ],
+  functions: [{ pattern: /\b(?:public\s+|private\s+|protected\s+|internal\s+|static\s+|virtual\s+|override\s+|async\s+|sealed\s+|partial\s+)*[\w<>\[\],.?\s]+\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{/g, label: 'Method' }],
+  imports: [{ pattern: /^[ \t]*using\s+(?:static\s+)?([\w.]+)\s*;/gm, normalize: dottedSpecifier }],
+  relations: [
+    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\b(?:class|record|struct)\s+\w+[^{:;]*?:\s*([A-Za-z_][\w.<>]*(?:\s*,\s*[A-Za-z_][\w.<>]*)*)/g, split: true },
+    { type: 'INHERITS', pattern: /\binterface\s+\w+\s*:\s*([A-Za-z_][\w.,\s]*)/g, split: true },
+  ],
+}
+
+const CPP_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:class|struct)\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\bnamespace\s+([A-Za-z_]\w*)/g, label: 'Module' },
+  ],
+  functions: [{ pattern: /^[ \t]*(?:template\s*<[^>]*>\s*)?[\w:<>,*& \t]+?\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?\{/gm, label: 'Function' }],
+  imports: [
+    { pattern: /^[ \t]*#\s*include\s+[<"]([^>"]+)[>"]/gm, kind: 'include' },
+    { pattern: /^[ \t]*(?:using|import)\s+([\w.]+)\s*;/gm, normalize: dottedSpecifier },
+  ],
+  relations: [
+    { type: 'INHERITS', pattern: /\b(?:class|struct)\s+\w+\s*:\s*(?:public|protected|private|virtual)?\s*([A-Za-z_][\w:,\s]*)/g, split: true },
+  ],
+}
+
+const PHP_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:final\s+|abstract\s+)*class\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\binterface\s+([A-Za-z_]\w*)/g, label: 'Interface' },
+    { pattern: /\btrait\s+([A-Za-z_]\w*)/g, label: 'Trait' },
+  ],
+  functions: [{ pattern: /\bfunction\s+&?([A-Za-z_]\w*)\s*\(/g, label: 'Function' }],
+  imports: [{ pattern: /^[ \t]*use\s+([\w\\]+)/gm, normalize: (value) => String(value).replace(/\\/g, '.') }],
+  relations: [
+    { type: 'INHERITS', pattern: /\bclass\s+\w+\s+extends\s+([\w\\]+)/g, normalize: (value) => String(value).replace(/\\/g, '.') },
+    { type: 'IMPLEMENTS', pattern: /\b(?:class|enum)\s+\w+[^{]*?\bimplements\s+([\w\\,\s]+)/g, split: true },
+  ],
+}
+
+const RUBY_PROFILE = {
+  block: 'keyword',
+  hashComments: true,
+  types: [
+    { pattern: /^[ \t]*class\s+([A-Z]\w*)/gm, label: 'Class' },
+    { pattern: /^[ \t]*module\s+([A-Z]\w*)/gm, label: 'Module' },
+  ],
+  functions: [{ pattern: /^[ \t]*def\s+(?:self\.)?([A-Za-z_]\w*[?!=]?)/gm, label: 'Method' }],
+  imports: [
+    { pattern: /^[ \t]*require_relative\s+['"]([^'"]+)['"]/gm, kind: 'require' },
+    { pattern: /^[ \t]*require\s+['"]([^'"]+)['"]/gm, kind: 'require' },
+  ],
+  relations: [
+    { type: 'INHERITS', pattern: /^[ \t]*class\s+\w+\s*<\s*([A-Z]\w*(?:::[A-Z]\w*)*)/gm, normalize: (value) => String(value).replace(/::/g, '.') },
+    { type: 'USAGE', pattern: /^[ \t]*include\s+([A-Z]\w*(?:::[A-Z]\w*)*)/gm, normalize: (value) => String(value).replace(/::/g, '.') },
+  ],
+  methodsInTypes: false,
+}
+
+const SWIFT_PROFILE = {
+  block: 'brace',
+  types: [
+    { pattern: /\b(?:final\s+|public\s+|internal\s+|private\s+|open\s+)*class\s+([A-Za-z_]\w*)/g, label: 'Class' },
+    { pattern: /\bstruct\s+([A-Za-z_]\w*)/g, label: 'Struct' },
+    { pattern: /\benum\s+([A-Za-z_]\w*)/g, label: 'Enum' },
+    { pattern: /\bprotocol\s+([A-Za-z_]\w*)/g, label: 'Interface' },
+    { pattern: /\bextension\s+([A-Za-z_]\w*)/g, label: 'Class' },
+  ],
+  functions: [{ pattern: /\bfunc\s+([A-Za-z_]\w*)/g, label: 'Function' }],
+  imports: [{ pattern: /^[ \t]*import\s+([\w.]+)/gm, kind: 'import' }],
+  relations: [
+    { type: 'IMPLEMENTS', firstType: 'INHERITS', pattern: /\b(?:class|struct|enum|extension)\s+\w+[^{]*?:\s*([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/g, split: true },
+  ],
+}
+
+// ----------------------------------------------------------------- extractors
+
+function extractPython(text, file) {
+  return extractWithProfile(text, file, 'python', PYTHON_PROFILE)
+}
+
+function extractGo(text, file) {
+  return extractWithProfile(text, file, 'go', GO_PROFILE)
+}
+
+function extractRust(text, file) {
+  return extractWithProfile(text, file, 'rust', RUST_PROFILE)
+}
+
+function extractJava(text, file) {
+  return extractWithProfile(text, file, 'java', JAVA_PROFILE)
+}
+
+function extractKotlin(text, file) {
+  return extractWithProfile(text, file, 'kotlin', KOTLIN_PROFILE)
+}
+
+function extractCSharp(text, file) {
+  return extractWithProfile(text, file, 'csharp', CSHARP_PROFILE)
+}
+
+function extractCpp(text, file) {
+  return extractWithProfile(text, file, 'cpp', CPP_PROFILE)
+}
+
+function extractC(text, file) {
+  return extractWithProfile(text, file, 'c', CPP_PROFILE)
+}
+
+function extractPhp(text, file) {
+  return extractWithProfile(text, file, 'php', PHP_PROFILE)
+}
+
+function extractRuby(text, file) {
+  return extractWithProfile(text, file, 'ruby', RUBY_PROFILE)
+}
+
+function extractSwift(text, file) {
+  return extractWithProfile(text, file, 'swift', SWIFT_PROFILE)
+}
