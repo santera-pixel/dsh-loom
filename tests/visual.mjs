@@ -211,6 +211,8 @@ const allowedProperties = new Set(['transform', 'opacity'])
 const illegalProperties = Array.from(animatedProperties).filter((property) => !allowedProperties.has(property))
 check('transitions only animate transform and opacity', illegalProperties.length === 0, `animated: ${Array.from(animatedProperties).join(', ')}`)
 check('motion durations come from the tokens', designSource.includes('--loom-dur-fast') && designSource.includes('--loom-dur-base'))
+check('every transition uses the motion tokens', transitionLines.length > 0 && transitionLines.every((line) => line.includes('var(--loom-dur-fast)') && line.includes('var(--loom-ease)')), transitionLines.join(' | '))
+check('the reduced-motion rule covers every panel surface', designSource.includes('.dsh-loom-panel *') && designSource.includes('transition-duration:1ms !important'))
 
 // ------------------------------------------------------------------ graph ---
 

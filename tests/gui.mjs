@@ -307,6 +307,8 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
   const fittedZoom = canvas === null ? NaN : Number(canvas.dataset.zoom)
   checker.check('graph camera is fitted on load', Number.isFinite(fittedZoom) && fittedZoom > 0, String(canvas && canvas.dataset.zoom))
   checker.check('graph starts in the flat view', canvas.dataset.view === 'flat', String(canvas.dataset.view))
+  checker.check('graph renders on Canvas2D regardless of WebGL2 support', canvas.dataset.renderer === 'canvas2d', String(canvas.dataset.renderer))
+  checker.check('the WebGL2 probe refuses a non-GL context', canvas.dataset.webgl2 === 'no', String(canvas.dataset.webgl2))
 
   if (canvas) {
     canvas.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -400, clientX: 300, clientY: 200, bubbles: true, cancelable: true }))

@@ -205,3 +205,25 @@ One type scale and one spacing rhythm, declared once in
   labels never drop below 0.62 alpha, checked against both theme extremes.
 - Motion animates only `transform` and `opacity`, and is switched off under
   `prefers-reduced-motion: reduce`.
+
+### Which renderer runs when
+
+One layout, two cameras, and exactly one renderer per screen:
+
+1. **Canvas2D — always.** `getContext('2d')` paints nodes, edges and labels for
+   both the flat camera and the 2.5D orbit camera (`drawGraph` / `drawGraph3D`).
+   This is the guaranteed path on every platform.
+2. **WebGL2 — probe only.** `probeWebgl2()` asks for a `webgl2` context,
+   requires real `createShader`/`getParameter` entry points, releases it, and
+   records the answer as `data-webgl2="yes|no"` on the canvas. Nothing is
+   mounted on top of it: Chromium deprecated the automatic SwiftShader
+   fallback, and a GPU-less host must not be able to blank the tab. Verified
+   both ways — `--disable-gpu` reports `no`, ANGLE/SwiftShader reports
+   `yes`, and `data-renderer="canvas2d"` either way with the graph painted.
+3. **Static SVG — fallback.** When `getContext('2d')` throws or returns null the
+   tab renders `GraphImage`: the same layout as SVG, one line per edge, one
+   circle per node, click-to-select.
+
+Bundle cost of the whole visual layer (nine tabs, graph math, camera, 2.5D):
+92,759 → 130,110 bytes raw and 22,901 → 32,636 bytes gzip — **+9.7 KB gzip,
+zero runtime dependencies**. For scale, three.js alone is ~166 KB gzip.
