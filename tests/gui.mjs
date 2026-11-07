@@ -321,6 +321,18 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
     await flush(8)
     checker.check('drag pans the camera', canvas.dataset.offset !== offsetBefore, `${offsetBefore} -> ${canvas.dataset.offset}`)
 
+    const offsetBeforeKeys = canvas.dataset.offset
+    canvas.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flush(8)
+    checker.check('arrow keys pan the camera', canvas.dataset.offset !== offsetBeforeKeys, `${offsetBeforeKeys} -> ${canvas.dataset.offset}`)
+    const zoomBeforeKeys = Number(canvas.dataset.zoom)
+    canvas.dispatchEvent(new window.KeyboardEvent('keydown', { key: '+', bubbles: true }))
+    await flush(8)
+    checker.check('the plus key zooms in', Number(canvas.dataset.zoom) > zoomBeforeKeys, `${zoomBeforeKeys} -> ${canvas.dataset.zoom}`)
+    canvas.dispatchEvent(new window.KeyboardEvent('keydown', { key: '0', bubbles: true }))
+    await flush(8)
+    checker.check('the zero key resets the view', canvas.dataset.offset !== offsetBeforeKeys)
+
     // Refit so every node is inside the viewport, then take the most recent
     // frame: nodes are painted in graph order, so index 2 is `castAll`.
     const fitButton = Array.from(container.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === 'Fit')
@@ -338,6 +350,16 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
       checker.check('clicking a node inspects it', text().includes('castAll'), (container.textContent || '').slice(0, 200))
     }
   }
+
+  // No 2D context: the tab must still show the shape, as a static SVG.
+  const originalGetContext = window.HTMLCanvasElement.prototype.getContext
+  window.HTMLCanvasElement.prototype.getContext = () => null
+  clickTab('Overview')
+  await flush(4)
+  clickTab('Graph')
+  await flush(8)
+  checker.check('the graph falls back to a static SVG without a 2D context', container.querySelector('svg.dsh-loom-svg') !== null)
+  window.HTMLCanvasElement.prototype.getContext = originalGetContext
 
   clickTab('Schema')
   await flush(8)
