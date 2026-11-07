@@ -69,8 +69,36 @@ function projectLine(project) {
 
 function registerLoomTools(ctx, store) {
   const disposers = []
+  // Renderers that already explain their own error values.
+  const ERROR_AWARE = new Set(['trace_path', 'detect_changes'])
   const register = (definition) => {
-    disposers.push(ctx.tools.register(definition))
+    const execute = definition.execute
+    const render = definition.output && typeof definition.output.render === 'function' ? definition.output.render : undefined
+    const wrapped = {
+      ...definition,
+      async execute(args) {
+        try {
+          const value = await execute(args)
+          if (value !== null && typeof value === 'object' && typeof value.error === 'string' && value.code === undefined) value.code = 'invalid_arguments'
+          return value
+        } catch (error) {
+          // Tools answer with a structured value instead of throwing raw.
+          return { error: errorText(error), code: error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'invalid_arguments' }
+        }
+      },
+    }
+    if (render !== undefined) {
+      wrapped.output = {
+        ...definition.output,
+        render(args, value) {
+          if (!ERROR_AWARE.has(definition.name) && value !== null && typeof value === 'object' && typeof value.error === 'string') {
+            return textBlocks(`Error: ${value.error}`)
+          }
+          return render(args, value)
+        },
+      }
+    }
+    disposers.push(ctx.tools.register(wrapped))
   }
 
   // 1 ─ index_repository
@@ -96,13 +124,18 @@ function registerLoomTools(ctx, store) {
         if (value.status === 'queued') {
           return textBlocks([`Indexing ${value.project.root} in the background.`, `Project: ${value.project.name} (${value.project.id})`, `Run: ${run.id}`, `Next: index_status with project "${value.project.id}".`].join('\n'))
         }
+        const report = run.report === undefined ? {} : run.report
         const lines = [
           `Indexed ${value.project.name} (${value.project.id}) in ${run.durationMs} ms.`,
           `Root: ${value.project.root}`,
-          `Files: ${run.filesSeen} seen, ${run.filesTotal} indexed${run.skipped > 0 ? `, ${run.skipped} skipped` : ''}${run.truncated ? ' (truncated at maxFiles)' : ''}`,
+          `Files: ${run.filesSeen} seen, ${run.filesTotal} indexed${report.skipped > 0 ? `, ${report.skipped} skipped` : ''}${report.truncated ? ' (truncated at maxFiles)' : ''}`,
           `Graph: ${groupDigits(run.nodes)} nodes, ${groupDigits(run.edges)} edges, ${groupDigits(run.symbols)} symbols`,
         ]
-        if (run.unresolvedImports > 0 || run.unresolvedCalls > 0) lines.push(`Unresolved: ${run.unresolvedImports} imports, ${run.unresolvedCalls} calls`)
+        if (report.overNodeCap === true) lines.push('Capped: the graph stopped at maxNodes, so files after the cap are partial. Raise maxNodes for the full index.')
+        if (report.unresolvedImports > 0 || report.unresolvedCalls > 0) lines.push(`Unresolved: ${report.unresolvedImports} imports, ${report.unresolvedCalls} calls`)
+        if (report.extractorErrors > 0) lines.push(`Extractor errors: ${report.extractorErrors}`)
+        for (const warning of (run.warnings === undefined ? [] : run.warnings).slice(0, 5)) lines.push(`Warning: ${warning}`)
+        if (run.phase === 'failed') lines.push(`Run failed: ${run.error === undefined || run.error === '' ? 'unknown error' : run.error}`)
         lines.push(`Next: get_architecture with project "${value.project.id}".`)
         return textBlocks(lines.join('\n'))
       },
@@ -287,7 +320,8 @@ function registerLoomTools(ctx, store) {
       schema: {},
       render(args, value) {
         if (value.snippet === undefined) return textBlocks(`No source found for ${JSON.stringify(value.reference)}. Next: search_graph to resolve the reference.`)
-        const lines = [`${value.node.qname} [${value.node.label}] ${value.file}:${value.snippet.startLine}-${value.snippet.endLine}${value.truncated ? ' (truncated)' : ''}`]
+        const head = value.node === undefined ? value.reference : `${value.node.qname} [${value.node.label}]`
+        const lines = [`${head} ${value.snippet.file ?? value.file}:${value.snippet.startLine}-${value.snippet.endLine}${value.snippet.truncated ? ' (truncated)' : ''}`]
         lines.push('```', value.snippet.text, '```')
         return textBlocks(lines.join('\n'))
       },
@@ -301,7 +335,7 @@ function registerLoomTools(ctx, store) {
       if (graph === undefined) throw new Error(`project ${project.id} has no graph yet`)
       const snippet = await getCodeSnippet(graph, project.root, reference, { context: clampInt(argInt(args, 'context', 3), 0, 40, 3) })
       if (snippet === undefined) return { reference, snippet: undefined }
-      return { reference, node: snippet.node, file: snippet.file, snippet: snippet.snippet ?? snippet, truncated: snippet.truncated }
+      return { reference, node: snippet.node, file: snippet.file, snippet, truncated: snippet.truncated }
     },
   })
 
@@ -393,13 +427,14 @@ function registerLoomTools(ctx, store) {
   // 9 ─ trace_path
   register({
     name: 'trace_path',
-    description: 'Find paths between two symbols. Modes: calls, usage, data_flow, cross_service, topology, deploy, run, any. Depth 1–15.',
+    description: 'Find paths between two symbols. Modes: calls, usage, data_flow, cross_service, topology, deploy, run, any. Depth 1–15. Breadth-first, so the first path is the shortest.',
     parameters: objectSchema({
       from: { type: 'string', description: 'Start symbol (qualified name, bare name, or id).' },
       to: { type: 'string', description: 'End symbol (optional — omit to list everything reachable).' },
       project: { type: 'string', description: 'Project id, root, or name (defaults to the newest).' },
       mode: { type: 'string', enum: ['calls', 'usage', 'data_flow', 'cross_service', 'topology', 'deploy', 'run', 'any'], description: 'Edge family (default calls).' },
       direction: { type: 'string', enum: ['out', 'in', 'both'], description: 'Traversal direction (default out).' },
+      scope: { type: 'string', enum: ['all', 'source', 'tests'], description: 'all (default), source (exclude test files), or tests only.' },
       depth: { type: 'integer', description: 'Maximum hops, 1–15 (default 6).' },
       limit: { type: 'integer', description: 'Maximum paths, 1–50 (default 10).' },
     }, ['from']),
@@ -407,8 +442,10 @@ function registerLoomTools(ctx, store) {
       schema: {},
       render(args, value) {
         if (value.error !== undefined) return textBlocks(`${value.error}. Next: search_graph to find the exact symbol.`)
-        if (value.paths.length === 0) return textBlocks(`No ${value.mode} path from ${value.from.qname}${value.to === undefined ? '' : ` to ${value.to.qname}`} within ${value.depth} hops.`)
-        const lines = [`${value.paths.length} ${value.mode} path(s) from ${value.from.qname}${value.to === undefined ? '' : ` to ${value.to.qname}`}:`]
+        const hasTarget = value.to !== undefined && value.to !== null
+        const suffix = hasTarget ? ` to ${value.to.qname}` : ''
+        if (value.paths.length === 0) return textBlocks(`No ${value.mode} path from ${value.from.qname}${suffix} within ${value.depth} hops${value.truncated ? ' (truncated)' : ''}.`)
+        const lines = [`${value.paths.length} ${value.mode} path(s) from ${value.from.qname}${suffix}${value.truncated ? ' (truncated)' : ''}:`]
         value.paths.forEach((path, index) => {
           lines.push(`${index + 1}. ${path.nodes.map((node) => node.qname ?? node.name).join(' → ')}`)
           const types = path.edges.map((edge) => edge.type).join(', ')
@@ -429,6 +466,54 @@ function registerLoomTools(ctx, store) {
         limit: clampInt(argInt(args, 'limit', 10), 1, 50, 10),
         mode: argString(args, 'mode', 'calls'),
         direction: argString(args, 'direction', 'out'),
+        scope: argString(args, 'scope', 'all'),
+      })
+    },
+  })
+
+  // 9b ─ trace_call_path (upstream alias)
+  register({
+    name: 'trace_call_path',
+    description: 'Alias for trace_path (upstream codebase-memory-mcp name). Find paths between two symbols.',
+    parameters: objectSchema({
+      from: { type: 'string', description: 'Start symbol (qualified name, bare name, or id).' },
+      to: { type: 'string', description: 'End symbol (optional — omit to list everything reachable).' },
+      project: { type: 'string', description: 'Project id, root, or name (defaults to the newest).' },
+      mode: { type: 'string', enum: ['calls', 'usage', 'data_flow', 'cross_service', 'topology', 'deploy', 'run', 'any'], description: 'Edge family (default calls).' },
+      direction: { type: 'string', enum: ['out', 'in', 'both'], description: 'Traversal direction (default out).' },
+      scope: { type: 'string', enum: ['all', 'source', 'tests'], description: 'all (default), source (exclude test files), or tests only.' },
+      depth: { type: 'integer', description: 'Maximum hops, 1–15 (default 6).' },
+      limit: { type: 'integer', description: 'Maximum paths, 1–50 (default 10).' },
+    }, ['from']),
+    output: {
+      schema: {},
+      render(args, value) {
+        if (value.error !== undefined) return textBlocks(`${value.error}. Next: search_graph to find the exact symbol.`)
+        const hasTarget = value.to !== undefined && value.to !== null
+        const suffix = hasTarget ? ` to ${value.to.qname}` : ''
+        if (value.paths.length === 0) return textBlocks(`No ${value.mode} path from ${value.from.qname}${suffix} within ${value.depth} hops${value.truncated ? ' (truncated)' : ''}.`)
+        const lines = [`${value.paths.length} ${value.mode} path(s) from ${value.from.qname}${suffix}${value.truncated ? ' (truncated)' : ''}:`]
+        value.paths.forEach((path, index) => {
+          lines.push(`${index + 1}. ${path.nodes.map((node) => node.qname ?? node.name).join(' → ')}`)
+          const types = path.edges.map((edge) => edge.type).join(', ')
+          if (types !== '') lines.push(`   via ${types}`)
+        })
+        return textBlocks(lines.join('\n'))
+      },
+    },
+    async execute(args) {
+      await store.load()
+      const from = argString(args, 'from')
+      if (from === '') throw new Error('from is required')
+      const project = requireProject(store, argString(args, 'project'))
+      const graph = await store.openGraph(project.id)
+      if (graph === undefined) throw new Error(`project ${project.id} has no graph yet`)
+      return tracePath(graph, from, argString(args, 'to'), {
+        depth: clampInt(argInt(args, 'depth', 6), 1, 15, 6),
+        limit: clampInt(argInt(args, 'limit', 10), 1, 50, 10),
+        mode: argString(args, 'mode', 'calls'),
+        direction: argString(args, 'direction', 'out'),
+        scope: argString(args, 'scope', 'all'),
       })
     },
   })
@@ -515,7 +600,7 @@ function registerLoomTools(ctx, store) {
         lines.push(`Languages: ${value.languages.map((entry) => `${entry.language} ${entry.files} (${entry.percent}%)`).join(', ') || 'none'}`)
         lines.push(`Packages: ${value.packages.slice(0, 10).map((entry) => `${entry.name} ${entry.files}`).join(', ') || 'none'}`)
         if (value.routes.length > 0) lines.push(`Routes: ${value.routes.slice(0, 10).map((route) => route.name).join(', ')}`)
-        if (value.hotspots.length > 0) lines.push(`Hotspots: ${value.hotspots.slice(0, 8).map((hotspot) => `${hotspot.qname} (${hotspot.callers})`).join(', ')}`)
+        if (value.hotspots.length > 0) lines.push(`Hotspots: ${value.hotspots.slice(0, 8).map((hotspot) => `${hotspot.qname} (${hotspot.score ?? hotspot.callers})`).join(', ')}`)
         if (value.clusters.length > 0) lines.push(`Clusters: ${value.clusters.slice(0, 5).map((cluster) => `${cluster.label} ×${cluster.size}`).join(', ')}`)
         if (value.entryPoints.length > 0) lines.push(`Entry points: ${value.entryPoints.slice(0, 8).map((entry) => entry.qname).join(', ')}`)
         if (value.adr !== undefined && value.adr.sections.title !== '') lines.push('', `ADR: ${value.adr.sections.title} (${value.adr.sections.status})`)
@@ -528,6 +613,17 @@ function registerLoomTools(ctx, store) {
       const graph = await store.openGraph(project.id)
       if (graph === undefined) throw new Error(`project ${project.id} has no graph yet`)
       const architecture = computeArchitecture(graph)
+      // Churn is optional: a tree that is not a git repository simply scores on
+      // fan-in and fan-out alone.
+      const churn = await churnByFile(project.root)
+      if (churn.size > 0) {
+        for (const hotspot of architecture.hotspots) {
+          hotspot.churn = churn.get(String(hotspot.file ?? '')) ?? 0
+          hotspot.score = hotspot.callers * 2 + hotspot.calls + hotspot.churn
+          hotspot.why = `${hotspot.callers} caller(s) ×2 + ${hotspot.calls} outgoing + ${hotspot.churn} commit(s)/90d`
+        }
+        architecture.hotspots.sort((left, right) => right.score - left.score || right.callers - left.callers || (left.qname < right.qname ? -1 : 1))
+      }
       const adr = await readAdr(store, project.id)
       return { project, ...architecture, adr }
     },
@@ -547,6 +643,9 @@ function registerLoomTools(ctx, store) {
         lines.push(`Symbols without a file: ${value.symbolsWithoutFile}`)
         lines.push(`Edges per file: ${value.edgesPerFile}`)
         if (value.thinFiles.length > 0) lines.push(`Thinnest files: ${value.thinFiles.join(', ')}`)
+        for (const entry of (value.skipped ?? []).slice(0, 8)) lines.push(`Skipped ${entry.file}: ${entry.reason}`)
+        if ((value.skippedCount ?? 0) > 8) lines.push(`… ${value.skippedCount - 8} more skipped file(s)`)
+        if ((value.extractorErrorCount ?? 0) > 0) lines.push(`Extractor errors: ${value.extractorErrorCount} (first: ${JSON.stringify(value.extractorErrors[0])})`)
         return textBlocks(lines.join('\n'))
       },
     },
@@ -555,14 +654,14 @@ function registerLoomTools(ctx, store) {
       const project = requireProject(store, argString(args, 'project'))
       const graph = await store.openGraph(project.id)
       if (graph === undefined) throw new Error(`project ${project.id} has no graph yet`)
-      return { project, ...graphCoverage(graph) }
+      return { project, ...graphCoverage(graph, { skipped: project.skipped, extractorErrors: project.extractorErrors }) }
     },
   })
 
   // 14 ─ compare_graphs
   register({
     name: 'compare_graphs',
-    description: 'Compare two indexed projects (or two ids) node by node: added and removed qualified names, edges, and per-file counts.',
+    description: 'Compare two indexed projects (or two ids) node by node: added, removed and changed qualified names, edges, and per-file counts.',
     parameters: objectSchema({
       before: { type: 'string', description: 'Project id, root, or name.' },
       after: { type: 'string', description: 'Project id, root, or name.' },
@@ -570,10 +669,12 @@ function registerLoomTools(ctx, store) {
     output: {
       schema: {},
       render(args, value) {
-        const lines = [`${value.before.name} → ${value.after.name}: +${value.nodes.added.length} / -${value.nodes.removed.length} nodes, +${value.edges.added} / -${value.edges.removed} edges`]
-        for (const qname of value.nodes.added.slice(0, 10)) lines.push(`+ ${qname}`)
-        for (const qname of value.nodes.removed.slice(0, 10)) lines.push(`- ${qname}`)
-        if (value.files.length > 0) lines.push(`Files touched: ${value.files.slice(0, 10).map((file) => `${file.file} (+${file.added}/-${file.removed})`).join(', ')}`)
+        const changed = value.nodes.changed === undefined ? [] : value.nodes.changed
+        const lines = [`${value.before.name} → ${value.after.name}: +${value.nodes.added.length} / -${value.nodes.removed.length} / ~${changed.length} symbols, +${value.edges.added.length} / -${value.edges.removed.length} edges`]
+        for (const node of value.nodes.added.slice(0, 10)) lines.push(`+ ${node.qname ?? node.name} [${node.label}]`)
+        for (const node of value.nodes.removed.slice(0, 10)) lines.push(`- ${node.qname ?? node.name} [${node.label}]`)
+        for (const node of changed.slice(0, 10)) lines.push(`~ ${node.qname} ${node.before.line}→${node.after.line}`)
+        if (value.files.length > 0) lines.push(`Files touched: ${value.files.slice(0, 10).map((file) => `${file.file} (+${file.added}/-${file.removed}/~${file.changed ?? 0})`).join(', ')}`)
         return textBlocks(lines.join('\n'))
       },
     },
@@ -637,6 +738,9 @@ function registerLoomTools(ctx, store) {
     async execute(args) {
       await store.load()
       const mode = argString(args, 'mode', 'get')
+      if (!['get', 'update', 'set_sections', 'sections'].includes(mode)) {
+        throw new Error(`unsupported mode: ${mode}; use get, update, set_sections or sections`)
+      }
       if (mode === 'sections') return { mode, sections: ADR_SECTIONS }
       const project = requireProject(store, argString(args, 'project'))
       if (mode === 'get') return { mode, project, adr: await readAdr(store, project.id) }
@@ -726,3 +830,4 @@ function formatCypherCell(value) {
   if (typeof value === 'object') return String(value.qname ?? value.name ?? value.id ?? value.type ?? JSON.stringify(value))
   return String(value)
 }
+

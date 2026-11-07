@@ -452,13 +452,31 @@ function clampTextBytes(text, maxBytes) {
  * @returns {Promise<{ node: object, file: string, startLine: number, endLine: number, text: string, truncated: boolean } | undefined>}
  */
 async function getCodeSnippet(graph, root, reference, options = {}) {
+  const settings = options !== null && typeof options === 'object' ? options : {}
+  // `path/to/file.js:42` reads that file directly, whether or not a symbol
+  // starts on that line.
+  const fileLine = /^(.+):(\d+)$/.exec(String(reference ?? '').trim())
+  if (fileLine !== null) {
+    const target = toPosix(fileLine[1].trim())
+    const absolute = await safeAbsoluteReal(root, target)
+    if (absolute === undefined) return undefined
+    const read = await readTextSafe(absolute)
+    if (read === undefined || read.binary) return undefined
+    const context = clampInt(settings.context, 0, 40, 3)
+    const maxBytes = clampInt(settings.maxBytes, 0, 5_000_000, 200_000)
+    const lines = read.text.split(/\r?\n/)
+    const line = clampInt(Number(fileLine[2]), 1, Math.max(1, lines.length), 1)
+    const startLine = Math.max(1, line - context)
+    const endLine = Math.min(lines.length, line + context)
+    const clipped = clampTextBytes(lines.slice(startLine - 1, endLine).join('\n'), maxBytes)
+    return { node: undefined, file: target, line, startLine, endLine, text: clipped.text, truncated: clipped.truncated }
+  }
   const node = resolveSafely(graph, reference)
   if (node === undefined) return undefined
   const file = String(node.file ?? '')
   if (file === '') return undefined
   const absolute = await safeAbsoluteReal(root, file)
   if (absolute === undefined) return undefined
-  const settings = options !== null && typeof options === 'object' ? options : {}
   const context = clampInt(settings.context, 0, 40, 3)
   const maxBytes = clampInt(settings.maxBytes, 0, 5_000_000, 200_000)
   const read = await readTextSafe(absolute)

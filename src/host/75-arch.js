@@ -26,47 +26,36 @@ function packageOf(file) {
   return slash === -1 ? '.' : file.slice(0, slash)
 }
 
-/** Strongly connected components over call/import edges, via Tarjan. */
+/**
+ * Communities at the directory/package boundary.
+ *
+ * The top-level folder is the unit a reader reasons about ("host", "client",
+ * "docs"). Grouping there is stable across re-indexes: the same tree always
+ * produces the same buckets, and members/files are sorted before slicing.
+ */
 function clusterGraph(graph) {
-  const nodeIds = [...graph.nodes.keys()]
-  const index = new Map()
-  const low = new Map()
-  const onStack = new Set()
-  const stack = []
-  const components = []
-  let counter = 0
-
-  const visit = (id) => {
-    index.set(id, counter)
-    low.set(id, counter)
-    counter += 1
-    stack.push(id)
-    onStack.add(id)
-    const edges = [...graph.outgoing(id, ['CALLS', 'IMPORTS', 'CALL_REFERENCE']), ...graph.incoming(id, ['CALLS', 'IMPORTS', 'CALL_REFERENCE'])]
-    for (const edge of edges) {
-      const next = edge.from === id ? edge.to : edge.from
-      if (!graph.getNode(next)) continue
-      if (!index.has(next)) {
-        visit(next)
-        low.set(id, Math.min(low.get(id), low.get(next)))
-      } else if (onStack.has(next)) {
-        low.set(id, Math.min(low.get(id), index.get(next)))
-      }
-    }
-    if (low.get(id) === index.get(id)) {
-      const component = []
-      while (stack.length > 0) {
-        const member = stack.pop()
-        onStack.delete(member)
-        component.push(member)
-        if (member === id) break
-      }
-      if (component.length > 1) components.push(component)
-    }
+  const buckets = new Map()
+  for (const node of graph.nodes.values()) {
+    if (['Project', 'Folder', 'File', 'Package'].includes(node.label)) continue
+    const file = String(node.file ?? '')
+    if (file === '') continue
+    const name = packageOf(file)
+    const bucket = buckets.get(name) ?? { name, members: [], files: new Set() }
+    bucket.members.push(node.qname)
+    bucket.files.add(file)
+    buckets.set(name, bucket)
   }
-
-  for (const id of nodeIds) if (!index.has(id)) visit(id)
-  return components
+  return [...buckets.values()]
+    .filter((bucket) => bucket.members.length > 1)
+    .map((bucket) => ({
+      name: bucket.name,
+      members: [...bucket.members].sort(),
+      files: [...bucket.files].sort(),
+      size: bucket.members.length,
+      fileCount: bucket.files.size,
+    }))
+    .sort((left, right) => right.size - left.size || (left.name < right.name ? -1 : 1))
+    .slice(0, ARCH_CLUSTER_LIMIT)
 }
 
 /**
@@ -104,26 +93,33 @@ function computeArchitecture(graph) {
 
   const hotspots = all
     .filter((node) => !['File', 'Folder', 'Project', 'Package'].includes(node.label))
-    .map((node) => ({ node, calls: fanIn(graph, node) }))
-    .filter((entry) => entry.calls > 0)
-    .sort((left, right) => right.calls - left.calls || (left.node.qname < right.node.qname ? -1 : 1))
-    .slice(0, ARCH_HOTSPOT_LIMIT)
-    .map((entry) => ({ qname: entry.node.qname, name: entry.node.name, label: entry.node.label, file: entry.node.file, line: entry.node.line, callers: entry.calls }))
-
-  const clusters = clusterGraph(graph)
-    .map((members) => {
-      const nodes = members.map((id) => graph.getNode(id)).filter(Boolean)
-      const files = [...new Set(nodes.map((node) => node.file))].filter(Boolean)
-      return {
-        size: nodes.length,
-        files: files.slice(0, 8),
-        fileCount: files.length,
-        members: nodes.slice(0, 6).map((node) => node.qname),
-        label: nodes.length === 0 ? '' : nodes[0].file ?? nodes[0].name,
-      }
+    .map((node) => {
+      const callers = fanIn(graph, node)
+      const calls = graph.outgoing(node.id).filter((edge) => ['CALLS', 'CALL_REFERENCE', 'USAGE', 'HTTP_CALLS', 'GRPC_CALLS'].includes(edge.type)).length
+      return { node, callers, calls, score: callers * 2 + calls }
     })
-    .sort((left, right) => right.size - left.size || (left.label < right.label ? -1 : 1))
-    .slice(0, ARCH_CLUSTER_LIMIT)
+    .filter((entry) => entry.callers > 0 || entry.calls > 0)
+    .sort((left, right) => right.score - left.score || right.callers - left.callers || (left.node.qname < right.node.qname ? -1 : 1))
+    .slice(0, ARCH_HOTSPOT_LIMIT)
+    .map((entry) => ({
+      qname: entry.node.qname,
+      name: entry.node.name,
+      label: entry.node.label,
+      file: entry.node.file,
+      line: entry.node.line,
+      callers: entry.callers,
+      calls: entry.calls,
+      score: entry.score,
+      why: `${entry.callers} caller(s) ×2 + ${entry.calls} outgoing call(s)`,
+    }))
+
+  const clusters = clusterGraph(graph).map((cluster) => ({
+    label: cluster.name === '.' ? '(root)' : cluster.name,
+    size: cluster.size,
+    files: cluster.files.slice(0, 8),
+    fileCount: cluster.fileCount,
+    members: cluster.members.slice(0, 6),
+  }))
 
   // Entry points: public symbols nobody calls. They are what a reader starts at.
   const entryPoints = all
@@ -141,12 +137,18 @@ function computeArchitecture(graph) {
     hotspots,
     clusters,
     entryPoints,
+    adr: { file: 'adr.json', sections: ['title', 'status', 'context', 'decision', 'consequences', 'alternatives'] },
     counts: { nodes: counts.nodes, edges: counts.edges, symbols: counts.symbols, files: counts.files, labels: counts.byLabel, edgesByType: counts.byType },
   }
 }
 
-/** Coverage numbers shared by the tool and the HTTP route. */
-function graphCoverage(graph) {
+/**
+ * Coverage numbers shared by the tool, the HTTP route and the panel.
+ *
+ * `extra.skipped` / `extra.extractorErrors` come from the project record the
+ * indexer wrote, which is what makes "why is this file missing" answerable.
+ */
+function graphCoverage(graph, extra = {}) {
   const files = [...graph.nodes.values()].filter((node) => node.label === 'File')
   const symbols = [...graph.nodes.values()].filter((node) => !['Project', 'Folder', 'File', 'Package'].includes(node.label))
   const withSymbols = files.filter((file) => graph.nodesInFile(file.file).some((node) => !['File', 'Folder'].includes(node.label)))
@@ -156,6 +158,9 @@ function graphCoverage(graph) {
     perFile.set(symbol.file, (perFile.get(symbol.file) ?? 0) + 1)
   }
   const thinFiles = files.map((file) => ({ file: file.file, count: perFile.get(file.file) ?? 0 })).filter((entry) => entry.count === 0).slice(0, 10).map((entry) => entry.file)
+  const skipped = Array.isArray(extra.skipped) ? extra.skipped : []
+  const extractorErrors = Array.isArray(extra.extractorErrors) ? extra.extractorErrors : []
+  const skippedFiles = skipped.map((entry) => (typeof entry === 'string' ? { file: entry, reason: 'skipped' } : { file: String(entry.file ?? entry.path ?? ''), reason: String(entry.reason ?? entry.because ?? 'skipped') }))
   return {
     files: files.length,
     filesWithSymbols: withSymbols.length,
@@ -165,5 +170,34 @@ function graphCoverage(graph) {
     symbolCoverage: files.length === 0 ? 0 : Math.round((withSymbols.length / files.length) * 1000) / 10,
     edgesPerFile: files.length === 0 ? 0 : Math.round((graph.edges.size / files.length) * 100) / 100,
     thinFiles,
+    skipped: skippedFiles,
+    skippedCount: skippedFiles.length,
+    extractorErrors,
+    extractorErrorCount: extractorErrors.length,
+    perFile: files
+      .map((file) => ({ file: file.file, symbols: perFile.get(file.file) ?? 0 }))
+      .sort((left, right) => left.file < right.file ? -1 : left.file > right.file ? 1 : 0)
+      .slice(0, 500)
+      .map((entry) => ({ ...entry, status: entry.symbols > 0 ? 'indexed' : 'no-symbols' })),
   }
 }
+
+/**
+ * Commit counts per file over the last `days`, for hotspot ranking.
+ *
+ * Optional on purpose: architecture must work on a tree that is not a git
+ * repository, so an unavailable `git` simply means no churn terms.
+ */
+async function churnByFile(root, days = 90) {
+  const counts = new Map()
+  if (typeof runGit !== 'function') return counts
+  const output = await runGit(root, ['log', `--since=${days}.days`, '--name-only', '--pretty=format:'])
+  if (output === undefined) return counts
+  for (const line of output.split(/\r?\n/)) {
+    const file = line.trim()
+    if (file === '') continue
+    counts.set(file, (counts.get(file) ?? 0) + 1)
+  }
+  return counts
+}
+

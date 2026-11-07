@@ -255,6 +255,36 @@ function dottedSpecifier(value) {
 }
 
 /**
+ * Python module specifier, keeping relative dots.
+ *
+ * Python spells a relative import with leading dots: `.base` is the sibling
+ * module, `..pkg.mod` climbs one directory, and a bare `.` is the package
+ * itself. The resolver only understands `./` and `../`, so the dots are
+ * translated here. Stripping them (what `dottedSpecifier` does for the dotted
+ * languages) would turn `.base` into an external package called `base`.
+ */
+function pythonModuleSpecifier(value) {
+  const text = String(value)
+  const rest = text.replace(/^\.+/, '')
+  const leading = text.length - rest.length
+  if (leading === 0) return text
+  const prefix = leading === 1 ? './' : '../'.repeat(leading - 1)
+  return `${prefix}${rest.replace(/\./g, '/')}`
+}
+
+/**
+ * `require_relative` is anchored at the importing file, unlike `require`.
+ * Marking it relative is what lets the resolver link the indexed file instead
+ * of creating an external package named after the path.
+ */
+function relativeRequireSpecifier(value) {
+  const text = String(value).trim().replace(/\\/g, '/')
+  if (text === '' || text === '.' || text === '..') return text
+  if (text.startsWith('./') || text.startsWith('../') || text.startsWith('/')) return text
+  return `./${text}`
+}
+
+/**
  * Run one profile over a file.
  * @returns {{ language, file, symbols, imports, calls, relations }}
  */
@@ -388,8 +418,8 @@ const PYTHON_PROFILE = {
   types: [{ pattern: /\bclass\s+([A-Za-z_]\w*)/g, label: 'Class' }],
   functions: [{ pattern: /\b(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/g, label: 'Function' }],
   imports: [
-    { pattern: /^[ \t]*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)/gm, split: true, normalize: dottedSpecifier },
-    { pattern: /^[ \t]*from\s+([\w.]+)\s+import\b/gm, normalize: dottedSpecifier },
+    { pattern: /^[ \t]*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)/gm, split: true, normalize: pythonModuleSpecifier },
+    { pattern: /^[ \t]*from\s+([\w.]+)\s+import\b/gm, normalize: pythonModuleSpecifier },
   ],
   relations: [
     { type: 'INHERITS', pattern: /\bclass\s+[A-Za-z_]\w*\s*\(([^)]*)\)/g, split: true },
@@ -517,7 +547,7 @@ const RUBY_PROFILE = {
   ],
   functions: [{ pattern: /^[ \t]*def\s+(?:self\.)?([A-Za-z_]\w*[?!=]?)/gm, label: 'Method' }],
   imports: [
-    { pattern: /^[ \t]*require_relative\s+['"]([^'"]+)['"]/gm, kind: 'require' },
+    { pattern: /^[ \t]*require_relative\s+['"]([^'"]+)['"]/gm, kind: 'require', normalize: relativeRequireSpecifier },
     { pattern: /^[ \t]*require\s+['"]([^'"]+)['"]/gm, kind: 'require' },
   ],
   relations: [

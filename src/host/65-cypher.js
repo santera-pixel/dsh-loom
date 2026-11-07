@@ -159,10 +159,17 @@ class CypherParser {
     // Refuse statement-level clauses before anything else can look like an
     // identifier — `UNWIND x AS y` must fail as "unsupported", not as a parse
     // error three tokens later.
-    for (const token of this.tokens) {
+    this.tokens.forEach((token, position) => {
       const word = token.type === 'keyword' ? token.upper : token.type === 'ident' ? token.value.toUpperCase() : ''
-      if (word !== '' && CYPHER_REFUSED[word] !== undefined) throw unsupportedCypher(CYPHER_REFUSED[word])
-    }
+      if (word === '') return
+      // `STARTS WITH` / `ENDS WITH` reuse the WITH keyword inside a WHERE
+      // predicate; only a WITH that opens a clause is the refused form.
+      const previous = this.tokens[position - 1]
+      const stringPredicate = word === 'WITH' && previous !== undefined && previous.type === 'keyword'
+        && (previous.upper === 'STARTS' || previous.upper === 'ENDS')
+      if (stringPredicate) return
+      if (CYPHER_REFUSED[word] !== undefined) throw unsupportedCypher(CYPHER_REFUSED[word])
+    })
     const query = { patterns: [], where: undefined, returns: [], distinct: false, orderBy: [], skip: 0, limit: 0 }
     if (this.acceptKeyword('MATCH')) {
       do {
@@ -344,11 +351,33 @@ class CypherParser {
       if (!this.acceptKeyword('NULL')) throw unsupportedCypher('only IS NULL / IS NOT NULL are supported')
       return { kind: 'nullcheck', negate, argument: left }
     }
+    // String predicates and membership. These sit at the same precedence as
+    // `=` so `NOT x CONTAINS 'y'` negates the whole predicate.
+    if (this.acceptKeyword('CONTAINS')) {
+      return { kind: 'binary', op: 'CONTAINS', left, right: this.parseAdditive() }
+    }
+    if (this.acceptKeyword('STARTS')) {
+      if (!this.acceptKeyword('WITH')) throw unsupportedCypher('STARTS must be followed by WITH')
+      return { kind: 'binary', op: 'STARTS WITH', left, right: this.parseAdditive() }
+    }
+    if (this.acceptKeyword('ENDS')) {
+      if (!this.acceptKeyword('WITH')) throw unsupportedCypher('ENDS must be followed by WITH')
+      return { kind: 'binary', op: 'ENDS WITH', left, right: this.parseAdditive() }
+    }
+    if (this.acceptKeyword('IN')) {
+      return { kind: 'binary', op: 'IN', left, right: this.parseAdditive() }
+    }
     const token = this.peek()
     if (token.type === 'punct' && ['=', '<>', '!=', '<', '<=', '>', '>='].includes(token.value)) {
       this.index += 1
       const op = token.value === '!=' ? '<>' : token.value
       return { kind: 'binary', op, left, right: this.parseAdditive() }
+    }
+    // Operators that are real Cypher but outside this subset must name
+    // themselves, so an agent can tell "I typed the wrong thing" from "Loom
+    // does not implement this".
+    if (token.type === 'punct' && token.value === '=~') {
+      throw unsupportedCypher('operator "=~" (regular expressions are not supported)')
     }
     return left
   }
@@ -535,6 +564,24 @@ function evaluateCypher(expression, row) {
           return compareCypher(left, right) > 0
         case '>=':
           return compareCypher(left, right) >= 0
+        case 'CONTAINS':
+        case 'STARTS WITH':
+        case 'ENDS WITH': {
+          // Null-safe by definition: a missing operand is a false predicate,
+          // never a null row (a WHERE row only survives on a truthy boolean).
+          if (left === null || left === undefined || right === null || right === undefined) return false
+          const haystack = String(left)
+          const needle = String(right)
+          if (expression.op === 'CONTAINS') return haystack.includes(needle)
+          if (expression.op === 'STARTS WITH') return haystack.startsWith(needle)
+          return haystack.endsWith(needle)
+        }
+        case 'IN': {
+          if (left === null || left === undefined) return false
+          if (right === null || right === undefined) return false
+          if (!Array.isArray(right)) throw unsupportedCypher('operator "IN" expects a list on the right-hand side')
+          return right.some((value) => value !== null && value !== undefined && compareCypher(left, value) === 0)
+        }
         case '+':
           return typeof left === 'number' && typeof right === 'number' ? left + right : `${left ?? ''}${right ?? ''}`
         case '-':
@@ -680,11 +727,16 @@ function expandHop(rows, hop, graph) {
           const target = graph.getNode(otherId)
           if (target === undefined || target.id === entry.node.id) continue
           const trail = [...entry.edges, edge]
-          if (step + 1 >= hop.minHops) next.push({ node: target, edges: trail })
-          else next.push({ node: target, edges: trail })
+          // Every reachable node stays in the frontier: a path whose minimum
+          // length is 2 must still be walked *through* the 1-hop node. Whether
+          // the endpoint is emitted is decided below, by trail length.
+          next.push({ node: target, edges: trail })
         }
       }
       for (const entry of next) {
+        // `*2..2` means exactly two hops; shorter trails exist only to carry the
+        // walk forward. `*1..2` (minHops 1) is unaffected.
+        if (entry.edges.length < hop.minHops) continue
         const matched = nodeMatchesProps(entry.node, hop.node.props, row)
         if (!matched) continue
         const labelFilter = hop.node.labels.length === 0

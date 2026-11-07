@@ -52,7 +52,7 @@ try {
 
   const route = fake.route()
   checker.check('prefix route registered', route !== undefined && route.path === '/dsh-loom')
-  checker.check('seventeen tools registered', fake.tools.length === 17, [...fake.tools.map((entry) => entry.value.definition.name)].join(','))
+  checker.check('eighteen tool registrations (17 canonical + trace_call_path alias)', fake.tools.length === 18, [...fake.tools.map((entry) => entry.value.definition.name)].join(','))
 
   const health = await callRoute(route.handler, { method: 'GET', url: '/dsh-loom/health' })
   checker.equal('health ok', health.status, 200)
@@ -83,8 +83,8 @@ try {
     url: `/dsh-loom/projects/${projectId}/snippet?reference=${encodeURIComponent(wizardNode.qname)}&context=2`,
   })
   checker.equal('snippet status', snippet.status, 200)
-  checker.check('snippet returned source text', typeof snippet.json.text === 'string' && snippet.json.text.includes('class Wizard'), JSON.stringify(snippet.json).slice(0, 200))
-  checker.check('snippet reports a line window', snippet.json.startLine >= 1 && snippet.json.endLine >= snippet.json.startLine)
+  checker.check('snippet returned source text', typeof snippet.json.snippet.text === 'string' && snippet.json.snippet.text.includes('class Wizard'), JSON.stringify(snippet.json).slice(0, 200))
+  checker.check('snippet reports a line window', snippet.json.snippet.startLine >= 1 && snippet.json.snippet.endLine >= snippet.json.snippet.startLine)
 
   const code = await callRoute(route.handler, {
     method: 'GET',
@@ -195,3 +195,4 @@ if (checker.failures.length > 0) {
   process.exit(1)
 }
 console.log(`routes: ${checker.passed} checks passed`)
+

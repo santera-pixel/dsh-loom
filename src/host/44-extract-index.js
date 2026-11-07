@@ -71,11 +71,13 @@ function extractSource(text, file, language) {
         imports: Array.isArray(result.imports) ? result.imports : [],
         calls: Array.isArray(result.calls) ? result.calls : [],
         relations: Array.isArray(result.relations) ? result.relations : [],
+        warnings: Array.isArray(result.warnings) ? result.warnings : [],
       },
       result,
     )
   } catch (error) {
     // A hostile or exotic file must never abort a whole index run.
-    return { language, file, symbols: [], imports: [], calls: [], relations: [], error: errorText(error) }
+    return { language, file, symbols: [], imports: [], calls: [], relations: [], warnings: [], error: errorText(error) }
   }
 }
+

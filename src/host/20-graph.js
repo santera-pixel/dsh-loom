@@ -338,3 +338,30 @@ function graphSchemaSummary() {
     qualifiedName: '<project>.<path parts>.<scope…>.<name>',
   }
 }
+
+/**
+ * Hard-enforce the node cap at the graph boundary.
+ *
+ * The walk stops early at maxFiles, but one generated file can still push the
+ * node count past maxNodes. Keeping the first N nodes in walk order and the
+ * edges between survivors is deterministic and leaves no dangling edge.
+ */
+function capGraphNodes(graph, maxNodes) {
+  const cap = Math.trunc(Number(maxNodes))
+  if (!Number.isFinite(cap) || cap <= 0 || graph.nodes.size <= cap) {
+    return { graph, droppedNodes: 0, droppedEdges: 0 }
+  }
+  const kept = new Set()
+  for (const id of graph.nodes.keys()) {
+    if (kept.size >= cap) break
+    kept.add(id)
+  }
+  const capped = LoomGraph.fromJSON({
+    project: graph.project,
+    createdAt: graph.createdAt,
+    updatedAt: graph.updatedAt,
+    nodes: [...kept].map((id) => graph.getNode(id)).filter((node) => node !== undefined),
+    edges: [...graph.edges.values()].filter((edge) => kept.has(edge.from) && kept.has(edge.to)),
+  })
+  return { graph: capped, droppedNodes: graph.nodes.size - capped.nodes.size, droppedEdges: graph.edges.size - capped.edges.size }
+}

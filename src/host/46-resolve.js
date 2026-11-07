@@ -81,6 +81,7 @@ function buildGraph(input) {
     symbols: 0,
     languages: {},
     extractorErrors: [],
+    extractorWarnings: [],
   }
 
   // --- project + folder skeleton -------------------------------------------------
@@ -143,6 +144,7 @@ function buildGraph(input) {
     const fileNode = fileNodes.get(rel)
     if (fileNode === undefined) continue
     if (extract.error !== undefined) report.extractorErrors.push({ file: rel, error: extract.error })
+    for (const warning of Array.isArray(extract.warnings) ? extract.warnings : []) report.extractorWarnings.push({ file: rel, warning })
     const localSymbols = []
     const scopeNodes = new Map()
     for (const symbol of extract.symbols) {
@@ -408,3 +410,4 @@ function resolveAliasedFile(fileNodes, lowerFileMap, specifier, pathAliases) {
   }
   return undefined
 }
+

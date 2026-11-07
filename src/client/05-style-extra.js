@@ -23,4 +23,15 @@ const VIEW_CSS = `
 .dsh-loom-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 .dsh-loom-svg { width: 100%; height: auto; max-height: 60vh; border-radius: 10px;
   background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); }
+.dsh-loom-graph-wrap { position: relative; margin-top: 8px; }
+.dsh-loom-graph-canvas { display: block; width: 100%; height: 520px; max-height: 60vh; border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); cursor: grab; touch-action: none; }
+.dsh-loom-graph-canvas:active { cursor: grabbing; }
+.dsh-loom-graph-canvas:focus-visible { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-loom-graph-tools { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 4px; }
+.dsh-loom-graph-tool { min-width: 26px; height: 24px; padding: 0 7px; border-radius: 6px; font: inherit; font-size: 12px; line-height: 1;
+  border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); cursor: pointer; }
+.dsh-loom-graph-tool:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-overlay); }
+.dsh-loom-graph-zoom { padding: 0 6px; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsh-loom-graph-note { padding: 6px 2px 0; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 `

@@ -88,11 +88,14 @@ function isValidProjectId(value) {
   return PROJECT_ID_PATTERN.test(value)
 }
 
+/** Keys `normalizeProjectEntry` owns; anything else is carried through as-is. */
+const KNOWN_PROJECT_KEYS = new Set(['id', 'name', 'root', 'createdAt', 'updatedAt', 'status', 'lastIndexedAt', 'durationMs', 'files', 'nodes', 'edges', 'languages', 'error', 'settings', 'skipped', 'extractorErrors'])
+
 /** Normalise a persisted project entry (defensive: old/partial files load). */
 function normalizeProjectEntry(entry) {
   const id = typeof entry?.id === 'string' ? entry.id : ''
   if (!isValidProjectId(id)) return undefined
-  return {
+  const normalized = {
     id,
     name: typeof entry.name === 'string' && entry.name !== '' ? entry.name : id,
     root: typeof entry.root === 'string' ? entry.root : '',
@@ -108,6 +111,13 @@ function normalizeProjectEntry(entry) {
     error: typeof entry.error === 'string' ? entry.error : '',
     settings: entry.settings && typeof entry.settings === 'object' ? entry.settings : {},
   }
+  // Forward compatibility: a newer build may persist keys this one does not know.
+  // Dropping them here would erase a newer build's data on the next save.
+  for (const [key, value] of Object.entries(entry ?? {})) {
+    if (KNOWN_PROJECT_KEYS.has(key) || RESERVED_PROJECT_IDS.has(key)) continue
+    normalized[key] = value
+  }
+  return normalized
 }
 
 /** Per-project settings = defaults + overrides, clamped. */
@@ -176,6 +186,8 @@ class LoomStore {
         if (normalized !== undefined) projects[id] = normalized
       }
       this.registry = {
+        // Unknown top-level keys belong to other/newer builds; keep them.
+        ...registry,
         version: REGISTRY_VERSION,
         projects,
         recovery: typeof registry.recovery === 'string' ? registry.recovery : '',
@@ -210,7 +222,7 @@ class LoomStore {
 
   /** Persist the registry (serialised, atomic). */
   persist() {
-    const payload = { version: REGISTRY_VERSION, projects: this.registry.projects, recovery: this.registry.recovery }
+    const payload = { ...this.registry, version: REGISTRY_VERSION, projects: this.registry.projects, recovery: this.registry.recovery }
     return this.queue(() => writeJsonAtomic(this.registryPath, payload))
   }
 

@@ -85,12 +85,19 @@ async function main() {
 
     const route = fake.route()
     checker.check('prefix route mounted', route !== undefined && route.path === '/dsh-loom', route ? route.path : 'none')
-    checker.equal('seventeen tools registered', fake.tools.length, 17)
+    checker.equal('eighteen tool registrations (17 canonical + trace_call_path alias)', fake.tools.length, 18)
     const toolNames = fake.tools.map((entry) => entry.value.definition.name).sort()
     checker.equal(
       'tool names',
       toolNames.join(','),
-      'check_index_coverage,compare_graphs,delete_project,detect_changes,get_architecture,get_code_snippet,get_file_outline,get_graph_schema,index_repository,index_status,ingest_traces,list_projects,manage_adr,query_graph,search_code,search_graph,trace_path',
+      'check_index_coverage,compare_graphs,delete_project,detect_changes,get_architecture,get_code_snippet,get_file_outline,get_graph_schema,index_repository,index_status,ingest_traces,list_projects,manage_adr,query_graph,search_code,search_graph,trace_call_path,trace_path',
+    )
+    const traceDefinition = fake.tools.find((entry) => entry.value.definition.name === 'trace_path')
+    const aliasDefinition = fake.tools.find((entry) => entry.value.definition.name === 'trace_call_path')
+    checker.check(
+      'trace_call_path takes the same arguments as trace_path',
+      traceDefinition !== undefined && aliasDefinition !== undefined
+        && JSON.stringify(aliasDefinition.value.definition.parameters) === JSON.stringify(traceDefinition.value.definition.parameters),
     )
     if (route === undefined) throw new Error('cannot continue without the route')
 

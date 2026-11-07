@@ -224,7 +224,9 @@ function createLoomHandler(services) {
             sendJson(response, 200, { file, symbols: [] })
             return
           }
-          sendJson(response, 200, outlineFile(graph, file))
+          const label = (url.searchParams.get('label') ?? '').trim()
+          const limit = clampInt(url.searchParams.get('limit'), 1, 2000, 500)
+          sendJson(response, 200, outlineFile(graph, file, { label: label === '' ? undefined : label, limit }))
           return
         }
 
@@ -259,7 +261,7 @@ function createLoomHandler(services) {
             sendJson(response, 200, { coverage: undefined })
             return
           }
-          sendJson(response, 200, { coverage: graphCoverage(graph) })
+          sendJson(response, 200, { coverage: graphCoverage(graph, { skipped: project.skipped, extractorErrors: project.extractorErrors }) })
           return
         }
 
@@ -272,7 +274,7 @@ function createLoomHandler(services) {
             return
           }
           const snippet = await getCodeSnippet(graph, project.root, reference, { context })
-          sendJson(response, 200, snippet === undefined ? { reference, snippet: undefined } : { reference, ...snippet })
+          sendJson(response, 200, { reference, snippet })
           return
         }
 
@@ -302,7 +304,8 @@ function createLoomHandler(services) {
             sendJson(response, 200, { paths: [], error: 'from is required' })
             return
           }
-          sendJson(response, 200, tracePath(graph, from, (url.searchParams.get('to') ?? '').trim(), {
+          const to = (url.searchParams.get('to') ?? '').trim()
+          sendJson(response, 200, tracePath(graph, from, to === '' ? undefined : to, {
             mode: url.searchParams.get('mode') ?? 'calls',
             direction: url.searchParams.get('direction') ?? 'out',
             depth: clampInt(url.searchParams.get('depth'), 1, 15, 6),

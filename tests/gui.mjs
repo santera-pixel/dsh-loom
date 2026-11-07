@@ -135,6 +135,43 @@ try {
 }
 window.fetch = globalThis.fetch
 
+// jsdom has no canvas backend, so the panel's 2D context is a recorder: every
+// arc it is asked to paint is a node on screen, which lets this suite click a
+// real node instead of guessing at coordinates. Theme tokens are declared on
+// the root element because the canvas reads them from computed style.
+const THEME = {
+  '--dsw-alias-bg-base': '#0d1117',
+  '--dsw-alias-bg-layer-1': '#161b22',
+  '--dsw-alias-bg-layer-2': '#1c2128',
+  '--dsw-alias-bg-overlay': '#21262d',
+  '--dsw-alias-border-l1': '#30363d',
+  '--dsw-alias-border-l2': '#3d444d',
+  '--dsw-alias-brand-primary': '#2f81f7',
+  '--dsw-alias-label-primary': '#e6edf3',
+  '--dsw-alias-label-secondary': '#8b949e',
+  '--dsw-alias-state-error-primary': '#f85149',
+  '--dsw-alias-state-idle-primary': '#8b949e',
+  '--dsw-alias-state-success-primary': '#3fb950',
+  '--dsw-alias-state-warn-primary': '#d29922',
+}
+for (const [name, value] of Object.entries(THEME)) window.document.documentElement.style.setProperty(name, value)
+
+const canvasOps = { arcs: [], texts: [], paths: 0 }
+const fakeContext = {
+  setTransform() {},
+  clearRect() {},
+  beginPath() { canvasOps.paths += 1 },
+  moveTo() {},
+  lineTo() {},
+  stroke() {},
+  fill() {},
+  arc(x, y, radius) { canvasOps.arcs.push({ x, y, radius }) },
+  fillText(value, x, y) { canvasOps.texts.push({ value, x, y }) },
+}
+window.HTMLCanvasElement.prototype.getContext = function getContext(type) {
+  return type === '2d' ? fakeContext : null
+}
+
 const React = (await import('react')).default
 const ReactDOMClient = await import('react-dom/client')
 
@@ -260,11 +297,47 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
   checker.check('architecture lists hotspots', text().includes('helper'))
   checker.check('architecture lists clusters', text().includes('castAll'))
 
+  const arcsBeforeGraph = canvasOps.arcs.length
   clickTab('Graph')
   await flush(8)
-  checker.check('graph draws an svg', container.querySelector('svg.dsh-loom-svg') !== null)
-  checker.check('graph draws node circles', container.querySelectorAll('svg.dsh-loom-svg circle').length >= 4)
-  checker.check('graph draws edges', container.querySelectorAll('svg.dsh-loom-svg line').length >= 3)
+  const canvas = container.querySelector('canvas.dsh-loom-graph-canvas')
+  checker.check('graph draws a canvas', canvas !== null)
+  checker.check('graph paints one arc per node', canvasOps.arcs.length - arcsBeforeGraph >= 4, `${canvasOps.arcs.length - arcsBeforeGraph} arcs`)
+  checker.check('graph paints edges', canvasOps.paths >= 3, `${canvasOps.paths} paths`)
+  const fittedZoom = canvas === null ? NaN : Number(canvas.dataset.zoom)
+  checker.check('graph camera is fitted on load', Number.isFinite(fittedZoom) && fittedZoom > 0, String(canvas && canvas.dataset.zoom))
+
+  if (canvas) {
+    canvas.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -400, clientX: 300, clientY: 200, bubbles: true, cancelable: true }))
+    await flush(8)
+    const zoomedIn = Number(canvas.dataset.zoom)
+    checker.check('wheel zooms towards the cursor', zoomedIn > fittedZoom, `${fittedZoom} -> ${zoomedIn}`)
+    checker.check('zoom percentage is shown', text().includes(`${Math.round(zoomedIn * 100)}%`))
+
+    const offsetBefore = canvas.dataset.offset
+    canvas.dispatchEvent(new window.MouseEvent('mousedown', { clientX: 100, clientY: 100, button: 0, bubbles: true }))
+    canvas.dispatchEvent(new window.MouseEvent('mousemove', { clientX: 170, clientY: 140, bubbles: true }))
+    canvas.dispatchEvent(new window.MouseEvent('mouseup', { clientX: 170, clientY: 140, button: 0, bubbles: true }))
+    await flush(8)
+    checker.check('drag pans the camera', canvas.dataset.offset !== offsetBefore, `${offsetBefore} -> ${canvas.dataset.offset}`)
+
+    // Refit so every node is inside the viewport, then take the most recent
+    // frame: nodes are painted in graph order, so index 2 is `castAll`.
+    const fitButton = Array.from(container.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === 'Fit')
+    checker.check('graph has a fit control', fitButton !== undefined)
+    if (fitButton) fitButton.click()
+    await flush(8)
+    const lastFrame = canvasOps.arcs.slice(-4)
+    checker.check('a fitted frame paints every node', lastFrame.length === 4, `${lastFrame.length} nodes`)
+    const target = lastFrame[2]
+    checker.check('a painted node can be hit-tested', target !== undefined)
+    if (target) {
+      canvas.dispatchEvent(new window.MouseEvent('mousedown', { clientX: target.x, clientY: target.y, button: 0, bubbles: true }))
+      canvas.dispatchEvent(new window.MouseEvent('mouseup', { clientX: target.x, clientY: target.y, button: 0, bubbles: true }))
+      await flush(8)
+      checker.check('clicking a node inspects it', text().includes('castAll'), (container.textContent || '').slice(0, 200))
+    }
+  }
 
   clickTab('Schema')
   await flush(8)

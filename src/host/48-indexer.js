@@ -29,7 +29,11 @@ async function startIndex(store, request) {
     ? request.projectId
     : projectIdFor(root)
   const existing = store.getProject(projectId)
-  const settings = effectiveSettings({ ...(existing?.settings ?? {}), ...(request?.settings ?? {}) })
+  // Global settings govern a run; request.settings is a one-off override and the
+  // project row records what this run actually used. Reading the previous run's
+  // snapshot here would silently freeze the caps at whatever they were first set
+  // to, so a settings change would never reach a re-index.
+  const settings = effectiveSettings({ ...store.settings, ...(request?.settings ?? {}) })
   const project = {
     id: projectId,
     name: typeof request?.name === 'string' && request.name.trim() !== ''
@@ -97,7 +101,23 @@ function publicRun(run) {
     durationMs: (run.finishedAt || nowMs()) - run.startedAt,
     error: run.error,
     cancelled: run.cancelled,
+    report: run.report,
+    warnings: buildRunWarnings(run),
   }
+}
+
+/** Human-readable consequences of a finished run; also what the tool render prints. */
+function buildRunWarnings(run) {
+  const report = run.report
+  if (report === undefined || report === null) return []
+  const warnings = []
+  if (report.truncated === true) warnings.push(`stopped at the file cap after ${report.files} files; raise maxFiles to index the rest`)
+  if (report.overNodeCap === true) warnings.push(`node cap reached: ${report.droppedNodes} nodes and ${report.droppedEdges} edges were not stored; raise maxNodes`)
+  if (report.skipped > 0) warnings.push(`${report.skipped} file(s) skipped by the walker (binary, hidden, ignored or too large)`)
+  if (report.unresolvedImports > 0) warnings.push(`${report.unresolvedImports} import(s) did not resolve to a file`)
+  if (report.extractorWarnings > 0) warnings.push(`${report.extractorWarnings} extractor warning(s): a construct was only partially parsed`)
+  if (report.extractorErrors > 0) warnings.push(`${report.extractorErrors} extractor error(s); those files kept their File node only`)
+  return warnings
 }
 
 /** Request cancellation; the run stops at the next batch boundary. */
@@ -178,13 +198,17 @@ async function executeIndex(store, project, run) {
     extracts,
     settings,
   })
-  let overNodeCap = graph.nodes.size > settings.maxNodes
-  run.nodes = graph.nodes.size
-  run.edges = graph.edges.size
+  // maxNodes is a hard budget, not a report: a generated file can add tens of
+  // thousands of nodes after the walk already stopped at maxFiles.
+  const capped = capGraphNodes(graph, settings.maxNodes)
+  const finalGraph = capped.graph
+  const overNodeCap = capped.droppedNodes > 0
+  run.nodes = finalGraph.nodes.size
+  run.edges = finalGraph.edges.size
   run.symbols = report.symbols
 
   run.phase = 'saving'
-  await store.writeGraph(project.id, graph)
+  await store.writeGraph(project.id, finalGraph)
   const finishedAt = nowMs()
   run.phase = 'done'
   run.finishedAt = finishedAt
@@ -194,20 +218,25 @@ async function executeIndex(store, project, run) {
     lastIndexedAt: finishedAt,
     durationMs: finishedAt - run.startedAt,
     files: walked.files.length,
-    nodes: graph.nodes.size,
-    edges: graph.edges.size,
+    nodes: finalGraph.nodes.size,
+    edges: finalGraph.edges.size,
     languages: report.languages,
     settings,
+    skipped: (walked.skipped ?? []).slice(0, 200),
+    extractorErrors: (report.extractorErrors ?? []).slice(0, 50),
   })
   run.report = {
     files: walked.files.length,
     skipped: walked.skipped.length,
     truncated: walked.truncated,
     overNodeCap,
+    droppedNodes: capped.droppedNodes,
+    droppedEdges: capped.droppedEdges,
     symbols: report.symbols,
     unresolvedImports: report.unresolvedImports.length,
     unresolvedCalls: report.unresolvedCalls.length,
     extractorErrors: report.extractorErrors.length,
+    extractorWarnings: report.extractorWarnings.length,
   }
   return run
 }
@@ -223,3 +252,4 @@ async function finishCancelled(store, project, run, walked) {
     files: walked.files.length,
   }).catch(() => undefined)
 }
+

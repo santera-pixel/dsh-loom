@@ -1,12 +1,13 @@
 // Loom host half — JavaScript / TypeScript extraction.
 //
 // The reference product uses tree-sitter. Loom's first extractor is a masked
-// scanner instead: it blanks comments and string literals while preserving
-// byte offsets and newlines, then reads declarations, imports and call sites
-// off the masked text. That is intentionally approximate — it never throws on
-// malformed input, costs one pass, and the exact call graph is refined by the
-// resolver. Known limits (recorded in README): regex literals can confuse the
-// masker, and JSX text is treated as plain code.
+// scanner instead: it blanks comments, regex literals, string bodies and
+// template text while preserving byte offsets and newlines, then reads
+// declarations, imports and call sites off the masked text. A `${…}`
+// interpolation stays live code, so a call written inside one is still a call
+// site. That is intentionally approximate — it never throws on malformed input,
+// reports each recovery in `warnings`, costs one pass, and the exact call graph
+// is refined by the resolver. Remaining limit: JSX text is treated as plain code.
 
 /** Words that look like calls but are statements or declarations. */
 const JS_NON_CALLS = new Set([
@@ -21,114 +22,280 @@ const JS_MEMBER_MODIFIERS = new Set([
   'public', 'private', 'protected', 'static', 'readonly', 'abstract', 'async', 'get', 'set', 'override', 'declare', 'accessor',
 ])
 
+/** Characters after which a `/` opens a regex literal instead of dividing. */
+const JS_REGEX_PRECEDERS = new Set([
+  '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '<', '>', '~', '^',
+])
+
+/** Keywords after which a `/` opens a regex literal. */
+const JS_REGEX_KEYWORDS = new Set([
+  'return', 'typeof', 'case', 'in', 'of', 'new', 'delete', 'void', 'throw', 'else', 'do',
+  'instanceof', 'yield', 'await',
+])
+
+/** Masker warnings kept per file; the tail collapses into one counted line. */
+const JS_MAX_WARNINGS = 20
+
+/** One identifier character. Stateless, so it costs no allocation per call. */
+const JS_WORD_CHAR = /[A-Za-z0-9_$]/
+
 /**
- * Blank comments (keep strings). Offsets and newlines are preserved so every
- * index computed here maps back to a real source position.
+ * Mask comments, regex literals, string bodies and template literal text.
+ *
+ * Two copies come out, the same length as the input and keeping every newline,
+ * so an index into either still maps back to a real source offset:
+ *
+ *   code — comments and regex literals blanked, string bodies kept (the import
+ *          scan needs the specifier text);
+ *   body — the same, plus string bodies and template text blanked, except that
+ *          a `${…}` interpolation stays live code. A call written inside a
+ *          template expression is still a call site; only the literal text of
+ *          the template is hidden.
+ *
+ * The scanner keeps a stack of frames — root code, template text, interpolation
+ * — instead of one flat state, so a template nested inside another template's
+ * interpolation works and braces are counted for the frame that owns them.
+ *
+ * A slash opens a regex only where an expression may begin: at the start, after
+ * an operator or an opening bracket, or after a keyword such as `return`. A
+ * literal that would have to cross a newline was division, so the slash is left
+ * alone; `//` and `/*` are comments first, never a regex. A slash touching `<`
+ * is a JSX closing tag rather than a regex (`a < /re/` still needs its space).
+ *
+ * Every recovery is reported in `warnings` — unterminated template, block
+ * comment, or string — and no input makes this throw.
  */
-function maskJsComments(text) {
-  const out = text.split('')
+function maskJsText(text, lineAt) {
+  const code = text.split('')
+  const body = text.split('')
+  const warnings = []
+  let suppressed = 0
+  const warn = (message) => {
+    if (warnings.length < JS_MAX_WARNINGS) warnings.push(message)
+    else suppressed += 1
+  }
+  const blankRange = (from, to) => {
+    for (let cursor = from; cursor < to && cursor < text.length; cursor += 1) {
+      if (text[cursor] === '\n') continue
+      code[cursor] = ' '
+      body[cursor] = ' '
+    }
+  }
+  /** End offset (exclusive) of the regex literal at `start`, or -1 for division. */
+  const regexEnd = (start) => {
+    let cursor = start + 1
+    let inClass = false
+    while (cursor < text.length) {
+      const char = text[cursor]
+      if (char === '\\') {
+        cursor += 2
+        continue
+      }
+      if (char === '\n') return -1
+      if (inClass) {
+        if (char === ']') inClass = false
+        cursor += 1
+        continue
+      }
+      if (char === '[') {
+        inClass = true
+        cursor += 1
+        continue
+      }
+      if (char === '/') {
+        cursor += 1
+        while (cursor < text.length && JS_WORD_CHAR.test(text[cursor])) cursor += 1
+        return cursor
+      }
+      cursor += 1
+    }
+    return -1
+  }
+
+  const stack = [{ kind: 'root' }]
   let index = 0
-  let state = 'code'
+  let lastChar = ''
+  let word = ''
+  let wordAfterDot = false
+
   while (index < text.length) {
+    const frame = stack[stack.length - 1]
     const char = text[index]
     const next = text[index + 1]
-    if (state === 'code') {
-      if (char === '/' && next === '/') {
-        state = 'line-comment'
-        out[index] = ' '
-        out[index + 1] = ' '
-        index += 2
-        continue
-      }
-      if (char === '/' && next === '*') {
-        state = 'block-comment'
-        out[index] = ' '
-        out[index + 1] = ' '
-        index += 2
-        continue
-      }
-      if (char === '"' || char === "'" || char === '`') {
-        state = char
-        out[index] = char
-        index += 1
-        continue
-      }
-      index += 1
-      continue
-    }
-    if (state === 'line-comment') {
-      if (char === '\n') {
-        state = 'code'
-        index += 1
-        continue
-      }
-      out[index] = ' '
-      index += 1
-      continue
-    }
-    if (state === 'block-comment') {
-      if (char === '*' && next === '/') {
-        out[index] = ' '
-        out[index + 1] = ' '
-        state = 'code'
-        index += 2
-        continue
-      }
-      if (char !== '\n') out[index] = ' '
-      index += 1
-      continue
-    }
-    // Inside a string literal (state is the quote character).
-    if (char === '\\') {
-      index += 2
-      continue
-    }
-    if (char === state) {
-      state = 'code'
-      index += 1
-      continue
-    }
-    if (char === '\n' && state !== '`') {
-      // Unterminated single-quoted string: recover at the line end.
-      state = 'code'
-      index += 1
-      continue
-    }
-    index += 1
-  }
-  return out.join('')
-}
 
-/** Blank comments and string bodies (quotes kept) for call/declaration scanning. */
-function maskJsBody(noComments) {
-  const out = noComments.split('')
-  let index = 0
-  let quote = ''
-  while (index < noComments.length) {
-    const char = noComments[index]
-    if (quote === '') {
-      if (char === '"' || char === "'" || char === '`') {
-        quote = char
+    // --- template literal text: blank it, keep `${` and the closing tick --------
+    if (frame.kind === 'template') {
+      if (char === '\\') {
+        body[index] = ' '
+        if (next !== undefined && next !== '\n') body[index + 1] = ' '
+        index += 2
+        continue
+      }
+      if (char === '`') {
+        stack.pop()
+        lastChar = '`'
+        word = ''
+        wordAfterDot = false
         index += 1
         continue
       }
+      if (char === '$' && next === '{') {
+        stack.push({ kind: 'interp', depth: 0 })
+        lastChar = '{'
+        word = ''
+        wordAfterDot = false
+        index += 2
+        continue
+      }
+      if (char !== '\n') body[index] = ' '
       index += 1
       continue
     }
-    if (char === '\\') {
-      if (noComments[index + 1] !== '\n') out[index + 1] = ' '
+
+    // --- comments ---------------------------------------------------------------
+    if (char === '/' && next === '/') {
+      blankRange(index, index + 2)
       index += 2
+      while (index < text.length && text[index] !== '\n') {
+        code[index] = ' '
+        body[index] = ' '
+        index += 1
+      }
       continue
     }
-    if (char === quote) {
-      quote = ''
+    if (char === '/' && next === '*') {
+      const start = index
+      blankRange(index, index + 2)
+      index += 2
+      let closed = false
+      while (index < text.length) {
+        if (text[index] === '*' && text[index + 1] === '/') {
+          blankRange(index, index + 2)
+          index += 2
+          closed = true
+          break
+        }
+        if (text[index] !== '\n') {
+          code[index] = ' '
+          body[index] = ' '
+        }
+        index += 1
+      }
+      if (!closed) warn(`unterminated block comment at line ${lineAt(start)}`)
+      continue
+    }
+
+    // --- regex literal ----------------------------------------------------------
+    if (char === '/') {
+      const jsxTag = index > 0 && text[index - 1] === '<'
+      const opensExpression = lastChar === ''
+        || JS_REGEX_PRECEDERS.has(lastChar)
+        || (!wordAfterDot && JS_REGEX_KEYWORDS.has(word))
+      if (!jsxTag && opensExpression) {
+        const end = regexEnd(index)
+        if (end !== -1) {
+          blankRange(index, end)
+          index = end
+          lastChar = '/'
+          word = ''
+          wordAfterDot = false
+          continue
+        }
+      }
+    }
+
+    // --- string literal ---------------------------------------------------------
+    if (char === '"' || char === "'") {
+      const start = index
+      const quote = char
+      index += 1
+      let closed = false
+      while (index < text.length) {
+        const inner = text[index]
+        if (inner === '\\') {
+          if (text[index + 1] !== undefined && text[index + 1] !== '\n') body[index + 1] = ' '
+          index += 2
+          continue
+        }
+        if (inner === quote) {
+          index += 1
+          closed = true
+          break
+        }
+        // Unterminated quote: recover at the line end so one bad line cannot
+        // swallow the rest of the file.
+        if (inner === '\n') break
+        body[index] = ' '
+        index += 1
+      }
+      if (!closed) warn(`unterminated string literal starting at line ${lineAt(start)}`)
+      lastChar = quote
+      word = ''
+      wordAfterDot = false
+      continue
+    }
+
+    // --- template literal -------------------------------------------------------
+    if (char === '`') {
+      stack.push({ kind: 'template', line: lineAt(index) })
+      index += 1
+      lastChar = '`'
+      word = ''
+      wordAfterDot = false
+      continue
+    }
+
+    // --- braces: an interpolation owns its own nesting depth --------------------
+    if (char === '{') {
+      if (frame.kind === 'interp') frame.depth += 1
+      lastChar = '{'
+      word = ''
+      wordAfterDot = false
       index += 1
       continue
     }
-    if (char !== '\n') out[index] = ' '
+    if (char === '}') {
+      if (frame.kind === 'interp') {
+        if (frame.depth === 0) {
+          stack.pop()
+          index += 1
+          lastChar = '}'
+          word = ''
+          wordAfterDot = false
+          continue
+        }
+        frame.depth -= 1
+      }
+      lastChar = '}'
+      word = ''
+      wordAfterDot = false
+      index += 1
+      continue
+    }
+
+    // --- identifiers and numbers ------------------------------------------------
+    if (JS_WORD_CHAR.test(char)) {
+      if (word === '') wordAfterDot = lastChar === '.'
+      word += char
+      lastChar = char
+      index += 1
+      continue
+    }
+
+    // --- other punctuation ------------------------------------------------------
+    if (char !== ' ' && char !== '\t' && char !== '\r' && char !== '\n') {
+      lastChar = char
+      word = ''
+      wordAfterDot = false
+    }
     index += 1
   }
-  return out.join('')
+
+  for (const frame of stack) {
+    if (frame.kind === 'template') warn(`unterminated template literal starting at line ${frame.line}`)
+  }
+  if (suppressed > 0) warnings.push(`${suppressed} additional masker warnings suppressed`)
+  return { code: code.join(''), body: body.join(''), warnings }
 }
 
 /** Binary-search line number (1-based) for a byte offset. */
@@ -183,9 +350,18 @@ function signatureAt(text, index) {
 
 /** Extract symbols, imports and call sites from JS/TS source. */
 function extractJavaScript(text, file) {
-  const noComments = maskJsComments(text)
-  const body = maskJsBody(noComments)
-  const lineAt = lineIndexer(text)
+  // The masker is ours, but an extractor must never abort an index run: a
+  // throw on hostile input degrades to "no mask" plus a warning, not an error.
+  const source = typeof text === 'string' ? text : ''
+  const lineAt = lineIndexer(source)
+  let masked
+  try {
+    masked = maskJsText(source, lineAt)
+  } catch (error) {
+    masked = { code: source, body: source, warnings: [`masker failed: ${errorText(error)}`] }
+  }
+  const noComments = masked.code
+  const body = masked.body
   const symbols = []
   const seen = new Set()
   const imports = []
@@ -208,7 +384,7 @@ function extractJavaScript(text, file) {
       line: lineAt(match.index),
       endLine: braceEndLine(body, match.index + match[0].length, lineAt),
       scope: [],
-      signature: signatureAt(text, match.index),
+      signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
     })
   }
@@ -220,7 +396,7 @@ function extractJavaScript(text, file) {
       line: lineAt(match.index),
       endLine: braceEndLine(body, match.index + match[0].length, lineAt),
       scope: [],
-      signature: signatureAt(text, match.index),
+      signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
     })
   }
@@ -231,7 +407,7 @@ function extractJavaScript(text, file) {
       line: lineAt(match.index),
       endLine: lineAt(match.index),
       scope: [],
-      signature: signatureAt(text, match.index),
+      signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
     })
   }
@@ -244,7 +420,7 @@ function extractJavaScript(text, file) {
       line: lineAt(match.index),
       endLine: braceEndLine(body, match.index + match[0].length, lineAt),
       scope: [],
-      signature: signatureAt(text, match.index),
+      signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
     })
   }
@@ -255,7 +431,7 @@ function extractJavaScript(text, file) {
       line: lineAt(match.index),
       endLine: braceEndLine(body, match.index + match[0].length, lineAt),
       scope: [],
-      signature: signatureAt(text, match.index),
+      signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
       props: { form: 'expression' },
     })
@@ -375,5 +551,5 @@ function extractJavaScript(text, file) {
     relations.push({ type: 'USAGE', target: match[1], line: lineAt(match.index) })
   }
 
-  return { language: 'javascript', file, symbols, imports, calls, relations }
+  return { language: 'javascript', file, symbols, imports, calls, relations, warnings: masked.warnings }
 }

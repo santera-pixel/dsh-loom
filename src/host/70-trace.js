@@ -36,24 +36,36 @@ function traceEdgeTypes(mode) {
 
 /**
  * Shortest paths from one symbol to another, bounded by depth and result count.
+ * With `to` omitted the same walk lists everything reachable instead.
  *
  * BFS rather than DFS on purpose: the first path found is the shortest, and the
- * frontier cap keeps a hub function from exploding the search.
+ * frontier cap keeps a hub function from exploding the search. Direction is
+ * honoured exactly: `in` walks incoming edges only.
  */
 function tracePath(graph, fromRef, toRef, options = {}) {
   const from = graph.resolveNode(fromRef)
-  const to = graph.resolveNode(toRef)
+  const targetRef = toRef === undefined || toRef === null ? '' : String(toRef).trim()
+  const to = targetRef === '' ? undefined : graph.resolveNode(targetRef)
   const depth = clampInt(options.depth, 1, 15, 6)
   const limit = clampInt(options.limit, 1, 50, 10)
-  const types = traceEdgeTypes(options.mode ?? 'calls')
-  if (from === undefined) return { error: `unknown start symbol: ${fromRef}`, from: null, to: null, paths: [] }
-  if (to === undefined) return { error: `unknown target symbol: ${toRef}`, from: from, to: null, paths: [] }
-  if (from.id === to.id) return { from, to, paths: [{ nodes: [from], edges: [] }], depth, truncated: false }
+  const mode = String(options.mode ?? 'calls')
+  const types = traceEdgeTypes(mode)
+  const direction = options.direction === 'both' ? 'both' : options.direction === 'in' ? 'in' : 'out'
+  if (from === undefined) return { error: `unknown start symbol: ${fromRef}`, from: null, to: null, paths: [], mode, depth }
+  if (targetRef !== '' && to === undefined) return { error: `unknown target symbol: ${targetRef}`, from, to: null, paths: [], mode, depth }
+  if (to !== undefined && from.id === to.id) return { from, to, paths: [{ nodes: [from], edges: [] }], depth, direction, mode, truncated: false }
+
+  const scope = String(options.scope ?? 'all')
+  const scopeAllows = (node) => {
+    if (scope !== 'tests' && scope !== 'source') return true
+    const isTest = looksLikeTest(String(node.file ?? ''))
+    return scope === 'tests' ? isTest : !isTest
+  }
 
   const paths = []
-  const direction = options.direction === 'both' ? 'both' : 'out'
   const stepsOf = (step) => {
     if (direction === 'out') return graph.outgoing(step.node.id, types).map((edge) => ({ edge, other: edge.to }))
+    if (direction === 'in') return graph.incoming(step.node.id, types).map((edge) => ({ edge, other: edge.from }))
     const merged = [...graph.outgoing(step.node.id, types).map((edge) => ({ edge, other: edge.to }))]
     for (const edge of graph.incoming(step.node.id, types)) merged.push({ edge, other: edge.from })
     return merged
@@ -61,31 +73,37 @@ function tracePath(graph, fromRef, toRef, options = {}) {
   let frontier = [{ node: from, nodes: [from], edges: [] }]
   const seen = new Set([from.id])
   let truncated = false
-  for (let level = 0; level < depth && paths.length < limit; level += 1) {
+  for (let level = 0; level < depth; level += 1) {
     const next = []
     for (const step of frontier) {
       for (const { edge, other } of stepsOf(step)) {
         if (other === step.node.id) continue
         const node = graph.getNode(other)
         if (node === undefined) continue
-        if (node.id === to.id) {
+        if (to !== undefined && node.id === to.id) {
           paths.push({ nodes: [...step.nodes, node], edges: [...step.edges, edge] })
           if (paths.length >= limit) break
           continue
         }
         if (seen.has(node.id)) continue
         seen.add(node.id)
-        next.push({ node, nodes: [...step.nodes, node], edges: [...step.edges, edge] })
+        if (scopeAllows(node) === false) continue
+        const path = { nodes: [...step.nodes, node], edges: [...step.edges, edge] }
+        if (to === undefined) {
+          paths.push(path)
+          if (paths.length >= limit) {
+            truncated = true
+            break
+          }
+        }
+        next.push({ node, nodes: path.nodes, edges: path.edges })
       }
-      if (paths.length >= limit) {
-        truncated = true
-        break
-      }
+      if (paths.length >= limit) break
     }
     if (paths.length >= limit || next.length === 0) break
     frontier = next
   }
-  return { from, to, paths, depth, direction, truncated }
+  return { from, to: to === undefined ? null : to, paths, depth, direction, mode, truncated }
 }
 
 /** Parse `git diff` output into changed files with new-side line ranges. */
@@ -217,8 +235,11 @@ async function detectChanges(graph, options = {}) {
       if (overlapsRanges(node, file.ranges)) changed.push({ ...node, ranges: file.ranges })
     }
   }
-  const onlyTests = scope === 'tests'
-  const filtered = onlyTests ? changed.filter((node) => looksLikeTest(node.file)) : changed
+  const filtered = scope === 'tests'
+    ? changed.filter((node) => looksLikeTest(node.file ?? ''))
+    : scope === 'source'
+      ? changed.filter((node) => !looksLikeTest(node.file ?? ''))
+      : changed
   const callers = callersOf(graph, filtered, depth)
   return {
     base,
@@ -241,6 +262,26 @@ function compareGraphs(before, after) {
   const afterEdges = after === undefined ? new Map() : after.edges
   const addedNodes = [...afterNodes.values()].filter((node) => !beforeNodes.has(node.id))
   const removedNodes = [...beforeNodes.values()].filter((node) => !afterNodes.has(node.id))
+  // Symbols keep their id across edits (the id hashes project+label+qname), so a
+  // moved or reshaped symbol is the only way a body-level change is visible.
+  const changedNodes = []
+  for (const node of afterNodes.values()) {
+    const previous = beforeNodes.get(node.id)
+    if (previous === undefined) continue
+    const moved = previous.line !== node.line || previous.endLine !== node.endLine || previous.file !== node.file
+    const reshaped = JSON.stringify(previous.props ?? {}) !== JSON.stringify(node.props ?? {})
+    if (!moved && !reshaped) continue
+    changedNodes.push({
+      id: node.id,
+      qname: node.qname,
+      name: node.name,
+      label: node.label,
+      file: node.file,
+      before: { line: previous.line, endLine: previous.endLine, file: previous.file, props: previous.props ?? {} },
+      after: { line: node.line, endLine: node.endLine, file: node.file, props: node.props ?? {} },
+    })
+  }
+  changedNodes.sort((left, right) => (left.qname < right.qname ? -1 : left.qname > right.qname ? 1 : 0))
   const addedEdges = [...afterEdges.values()].filter((edge) => !beforeEdges.has(edge.id))
   const removedEdges = [...beforeEdges.values()].filter((edge) => !afterEdges.has(edge.id))
   const perFile = new Map()
@@ -251,10 +292,11 @@ function compareGraphs(before, after) {
   }
   for (const node of addedNodes) bump(node.file || '(none)', 'added')
   for (const node of removedNodes) bump(node.file || '(none)', 'removed')
+  for (const node of changedNodes) bump(node.file || '(none)', 'changed')
   return {
-    nodes: { added: addedNodes, removed: removedNodes },
+    nodes: { added: addedNodes, removed: removedNodes, changed: changedNodes },
     edges: { added: addedEdges, removed: removedEdges },
-    files: [...perFile.values()].sort((left, right) => right.added + right.removed - (left.added + left.removed)),
+    files: [...perFile.values()].sort((left, right) => right.added + right.removed + right.changed - (left.added + left.removed + left.changed)),
   }
 }
 
