@@ -176,5 +176,32 @@ heavy must go through `loadGraphCached` so a polling panel reuses one graph.
   reach pure internals through the `internals` export.
 - Never touch the real store: set `process.env.DSH_HOME` to a `mkdtemp` directory
   and build fixture repos under `mkdtemp` too, removing both afterwards.
-- `npm test` = `node build.mjs && node tests/smoke.mjs`. Add new suites to the
-  `test` script's chain once they are green.
+- `npm test` = `node build.mjs && node tests/run.mjs`; `run.mjs` discovers
+  every `tests/*.mjs` suite except `harness.mjs`, `run.mjs` and `shots.mjs`,
+  so a new suite is picked up as soon as it exists.
+
+## 9. Visual language
+
+One type scale and one spacing rhythm, declared once in
+`src/client/07-design.js` as `--loom-*` custom properties scoped to
+`.dsh-loom-panel`. A view names a step, never a pixel.
+
+| token | value | use |
+| --- | --- | --- |
+| `--loom-fs-display` | 19px | page title, stat value |
+| `--loom-fs-title` | 14px | section title |
+| `--loom-fs-body` | 13px | body copy |
+| `--loom-fs-small` | 12px | meta lines, hints |
+| `--loom-fs-micro` | 11px | eyebrows, labels, monospace |
+| `--loom-space-1..6` | 4/8/12/16/24/32px | the only gaps and paddings |
+| `--loom-dur-fast` / `-base` | 120ms / 180ms | motion |
+
+- Views compose from `PageHead`, `Section`, `Split`, `StatGrid`, `StateBlock`
+  and `Legend`; they do not invent their own padding or heading sizes.
+- Every tab ships a designed empty state, a loading state and an error state.
+- Colours are still the 14 tokens in §7. `tests/visual.mjs` fails on a raw hex
+  value anywhere in `src/client`, and on a token outside that allowlist.
+- Text contrast floor is 3:1, including labels of dimmed non-neighbours: graph
+  labels never drop below 0.62 alpha, checked against both theme extremes.
+- Motion animates only `transform` and `opacity`, and is switched off under
+  `prefers-reduced-motion: reduce`.

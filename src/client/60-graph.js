@@ -1,10 +1,12 @@
 // Graph tab: the whole index at a glance.
 //
-// The force layout runs once per slice — deterministic, no animation loop — and
-// a 2D canvas camera does the exploring: drag to pan, wheel to zoom at the
-// cursor, click to inspect. One canvas keeps a 400-node slice cheap where one
-// SVG element per node does not. If a platform has no 2D context the view falls
-// back to a static SVG so the tab still shows the shape of the graph.
+// The layout runs once per slice — deterministic, no animation loop — and a
+// canvas camera does the exploring: drag to pan, wheel to zoom at the cursor,
+// click to inspect. One canvas keeps a 6,000-node slice cheap where one DOM
+// element per node does not. The same layout is also viewable through a 2.5D
+// camera (drag to orbit), which costs no dependency and no WebGL: it is the
+// same projection with a yaw and a tilt. If a platform has no 2D context the
+// view falls back to a static SVG so the tab still shows the shape.
 
 const GRAPH_LABEL_TOKENS = {
   Class: '--dsw-alias-state-success-primary',
@@ -29,15 +31,15 @@ const GRAPH_TOKENS = Array.from(new Set([
   '--dsw-alias-brand-primary',
   '--dsw-alias-border-l2',
   '--dsw-alias-label-primary',
+  '--dsw-alias-bg-layer-2',
 ]))
-const GRAPH_MIN_ZOOM = 0.12
-const GRAPH_MAX_ZOOM = 8
-
-/** Screen radius of a node; grows with the square root of the zoom, then clamps. */
-function graphRadius(node, zoom) {
-  const base = node.label === 'File' ? 3.2 : node.label === 'Project' ? 7 : node.label === 'Folder' ? 5.5 : 4.6
-  return Math.max(2.5, Math.min(14, base * Math.sqrt(Math.max(GRAPH_MIN_ZOOM, zoom))))
-}
+// Text keeps at least 0.62 alpha even for dimmed non-neighbours: on the
+// harness tokens that stays above 3:1 in both light and dark themes, while a
+// 0.25 label was below 1.6:1 and unreadable.
+const GRAPH_LABEL_ALPHA = { normal: 0.9, dim: 0.62 }
+const GRAPH_NODE_ALPHA = { normal: 0.95, dim: 0.45 }
+const GRAPH_OBLIQUE = { yaw: -0.52, pitch: 1.02 }
+const GRAPH_PITCH_LIMIT = Math.PI / 2 - 0.08
 
 function graphToken(element, name) {
   if (!element || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return ''
@@ -56,130 +58,13 @@ function readGraphColours(element) {
   return colours
 }
 
-/**
- * Force layout in world coordinates around the origin. Degree-weighted springs
- * pull hubs in, sampled repulsion keeps a large slice from collapsing, and the
- * result only depends on the node and edge order, so re-renders do not drift.
- */
-function layoutGraph(nodes, edges) {
-  const count = nodes.length
-  const positions = new Map()
-  if (count === 0) return positions
-  const radius = 60 + Math.sqrt(count) * 34
-  nodes.forEach((node, index) => {
-    const angle = (index / count) * Math.PI * 2
-    positions.set(node.id, {
-      x: Math.cos(angle) * radius,
-      y: Math.sin(angle) * radius,
-      vx: 0,
-      vy: 0,
-    })
-  })
-  const degree = new Map()
-  for (const edge of edges) {
-    degree.set(edge.from, (degree.get(edge.from) || 0) + 1)
-    degree.set(edge.to, (degree.get(edge.to) || 0) + 1)
-  }
-  const iterations = count > 250 ? 40 : 90
-  for (let step = 0; step < iterations; step += 1) {
-    const k = 1 - step / iterations
-    // Repulsion, sampled so a 400-node slice stays responsive.
-    const stride = count > 160 ? 3 : 1
-    for (let i = 0; i < count; i += 1) {
-      const pa = positions.get(nodes[i].id)
-      for (let j = i + stride; j < count; j += stride) {
-        const pb = positions.get(nodes[j].id)
-        const dx = pa.x - pb.x
-        const dy = pa.y - pb.y
-        const distance = Math.sqrt(dx * dx + dy * dy) || 0.01
-        if (distance > radius * 1.5) continue
-        const push = (k * 900) / (distance * distance)
-        pa.x += (dx / distance) * push
-        pa.y += (dy / distance) * push
-        pb.x -= (dx / distance) * push
-        pb.y -= (dy / distance) * push
-      }
-    }
-    // Attraction along edges.
-    for (const edge of edges) {
-      const pa = positions.get(edge.from)
-      const pb = positions.get(edge.to)
-      if (!pa || !pb) continue
-      const dx = pb.x - pa.x
-      const dy = pb.y - pa.y
-      const distance = Math.sqrt(dx * dx + dy * dy) || 0.01
-      const target = 70 + 40 / (1 + (degree.get(edge.from) || 0))
-      const pull = (distance - target) * 0.02 * k
-      pa.x += (dx / distance) * pull
-      pa.y += (dy / distance) * pull
-      pb.x -= (dx / distance) * pull
-      pb.y -= (dy / distance) * pull
-    }
-  }
-  return positions
+function graphLabelText(node) {
+  return node.name.length > 28 ? `${node.name.slice(0, 27)}…` : node.name
 }
 
-/** Camera that puts every node on screen with a margin. */
-function fitCamera(positions, width, height) {
-  if (positions.size === 0) return { k: 1, tx: width / 2, ty: height / 2 }
-  let minX = Infinity
-  let maxX = -Infinity
-  let minY = Infinity
-  let maxY = -Infinity
-  for (const point of positions.values()) {
-    minX = Math.min(minX, point.x)
-    maxX = Math.max(maxX, point.x)
-    minY = Math.min(minY, point.y)
-    maxY = Math.max(maxY, point.y)
-  }
-  const pad = 40
-  const spanX = Math.max(1, maxX - minX)
-  const spanY = Math.max(1, maxY - minY)
-  const zoom = Math.max(
-    GRAPH_MIN_ZOOM,
-    Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY, 2.5),
-  )
-  return {
-    k: zoom,
-    tx: width / 2 - ((minX + maxX) / 2) * zoom,
-    ty: height / 2 - ((minY + maxY) / 2) * zoom,
-  }
-}
-
-/** Zoom towards a screen point, keeping the world point under it fixed. */
-function zoomAt(camera, factor, screenX, screenY) {
-  const zoom = Math.max(GRAPH_MIN_ZOOM, Math.min(GRAPH_MAX_ZOOM, camera.k * factor))
-  const ratio = zoom / camera.k
-  return {
-    k: zoom,
-    tx: screenX - (screenX - camera.tx) * ratio,
-    ty: screenY - (screenY - camera.ty) * ratio,
-  }
-}
-
-/** Topmost node within a few pixels of a screen point, or undefined. */
-function graphNodeAt(nodes, positions, camera, point, width, height) {
-  let best
-  let bestDistance = Infinity
-  for (const node of nodes) {
-    const position = positions.get(node.id)
-    if (!position) continue
-    const x = position.x * camera.k + camera.tx
-    const y = position.y * camera.k + camera.ty
-    if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue
-    const distance = Math.hypot(point.x - x, point.y - y)
-    const reach = Math.max(9, graphRadius(node, camera.k) + 4)
-    if (distance <= reach && distance < bestDistance) {
-      best = node
-      bestDistance = distance
-    }
-  }
-  return best
-}
-
-/** Paint one frame. Everything is drawn in CSS pixels after the DPR transform. */
+/** Paint one flat frame. Everything is drawn in CSS pixels after the DPR transform. */
 function drawGraph(context, options) {
-  const { width, height, dpr, camera, nodes, edges, positions, selected, hovered, neighbours, colours } = options
+  const { width, height, dpr, camera, nodes, edges, positions, selected, hovered, neighbours, colours, hubs } = options
   context.setTransform(dpr, 0, 0, dpr, 0, 0)
   context.clearRect(0, 0, width, height)
   const screenX = (point) => point.x * camera.k + camera.tx
@@ -193,7 +78,7 @@ function drawGraph(context, options) {
     const related = selected !== undefined && (edge.from === selected || edge.to === selected)
     const stroke = related ? colours['--dsw-alias-brand-primary'] : colours['--dsw-alias-border-l2']
     if (!stroke) continue
-    context.globalAlpha = selected === undefined ? 0.42 : related ? 0.9 : 0.07
+    context.globalAlpha = selected === undefined ? 0.5 : related ? 0.9 : 0.12
     context.strokeStyle = stroke
     context.beginPath()
     context.moveTo(screenX(from), screenY(from))
@@ -212,7 +97,7 @@ function drawGraph(context, options) {
     const isSelected = node.id === selected
     const isHovered = node.id === hovered
     const dim = neighbours !== undefined && !neighbours.has(node.id)
-    context.globalAlpha = dim ? 0.2 : 0.95
+    context.globalAlpha = dim ? GRAPH_NODE_ALPHA.dim : GRAPH_NODE_ALPHA.normal
     context.beginPath()
     context.arc(x, y, graphRadius(node, camera.k) + (isSelected || isHovered ? 2.4 : 0), 0, Math.PI * 2)
     context.fillStyle = fill
@@ -228,26 +113,101 @@ function drawGraph(context, options) {
   }
 
   const showLabels = camera.k >= 1.15
-  const labelColour = colours['--dsw-alias-label-secondary']
+  const labelColour = colours['--dsw-alias-label-primary'] || colours['--dsw-alias-label-secondary']
   if (labelColour) {
     context.font = '11px ui-sans-serif, system-ui, sans-serif'
     context.textBaseline = 'middle'
     context.fillStyle = labelColour
-    for (const node of nodes) {
-      const position = positions.get(node.id)
-      if (!position) continue
-      const isSelected = node.id === selected
-      const isHovered = node.id === hovered
-      if (!showLabels && !isSelected && !isHovered) continue
-      const dim = neighbours !== undefined && !neighbours.has(node.id)
-      context.globalAlpha = dim ? 0.25 : 0.9
-      const name = node.name.length > 28 ? `${node.name.slice(0, 27)}…` : node.name
-      context.fillText(name, screenX(position) + graphRadius(node, camera.k) + 5, screenY(position))
+    const labels = visibleLabels(nodes, positions, camera, width, height, showLabels ? { selected, hovered } : { selected, hovered, only: hubs })
+    for (const label of labels) {
+      const dim = neighbours !== undefined && !neighbours.has(label.node.id)
+      context.globalAlpha = dim ? GRAPH_LABEL_ALPHA.dim : GRAPH_LABEL_ALPHA.normal
+      context.fillText(graphLabelText(label.node), label.x + graphRadius(label.node, camera.k) + 5, label.y)
     }
   }
   context.globalAlpha = 1
 }
 
+/**
+ * Paint one oblique frame. Nodes are sorted far-to-near so a near node covers
+ * the edges behind it — the occlusion cue that makes depth legible without
+ * stereo. Glyphs stay screen-aligned, so labels are as readable at a tilt as
+ * they are from the top.
+ */
+function drawGraph3D(context, options) {
+  const { width, height, dpr, view, nodes, edges, positions, projected, selected, hovered, neighbours, colours, hubs } = options
+  context.setTransform(dpr, 0, 0, dpr, 0, 0)
+  context.clearRect(0, 0, width, height)
+  const depthOf = (id) => {
+    const point = projected.get(id)
+    return point === undefined ? 0 : point.z
+  }
+  const drawEdges = edges.map((edge, index) => ({ edge, index, depth: (depthOf(edge.from) + depthOf(edge.to)) / 2 }))
+  drawEdges.sort((left, right) => right.depth - left.depth)
+  context.lineWidth = 1
+  for (const entry of drawEdges) {
+    const edge = entry.edge
+    const from = projected.get(edge.from)
+    const to = projected.get(edge.to)
+    if (!from || !to) continue
+    const related = selected !== undefined && (edge.from === selected || edge.to === selected)
+    const stroke = related ? colours['--dsw-alias-brand-primary'] : colours['--dsw-alias-border-l2']
+    if (!stroke) continue
+    context.globalAlpha = selected === undefined ? 0.34 : related ? 0.85 : 0.09
+    context.strokeStyle = stroke
+    context.beginPath()
+    context.moveTo(from.x, from.y)
+    context.lineTo(to.x, to.y)
+    context.stroke()
+  }
+
+  const order = nodes.map((node, index) => ({ node, index }))
+  order.sort((left, right) => depthOf(right.node.id) - depthOf(left.node.id) || left.index - right.index)
+  for (const entry of order) {
+    const node = entry.node
+    const position = projected.get(node.id)
+    if (!position) continue
+    if (position.x < -40 || position.y < -40 || position.x > width + 40 || position.y > height + 40) continue
+    const fill = colours[GRAPH_LABEL_TOKENS[node.label] || GRAPH_DEFAULT_TOKEN]
+    if (!fill) continue
+    const isSelected = node.id === selected
+    const isHovered = node.id === hovered
+    const dim = neighbours !== undefined && !neighbours.has(node.id)
+    const radius = Math.max(1.6, graphRadius(node, view.k) * position.scale)
+    context.globalAlpha = dim ? GRAPH_NODE_ALPHA.dim * 0.9 : GRAPH_NODE_ALPHA.normal
+    context.beginPath()
+    context.arc(position.x, position.y, radius + (isSelected || isHovered ? 2.4 : 0), 0, Math.PI * 2)
+    context.fillStyle = fill
+    context.fill()
+    if (isSelected || isHovered) {
+      const ring = colours['--dsw-alias-label-primary']
+      if (ring) {
+        context.lineWidth = 1.6
+        context.strokeStyle = ring
+        context.stroke()
+      }
+    }
+    position.radius = radius
+  }
+
+  const labelColour = colours['--dsw-alias-label-primary'] || colours['--dsw-alias-label-secondary']
+  if (labelColour) {
+    context.font = '11px ui-sans-serif, system-ui, sans-serif'
+    context.textBaseline = 'middle'
+    context.fillStyle = labelColour
+    const flat = { k: 1, tx: 0, ty: 0 }
+    const labels = visibleLabels(nodes, projected, flat, width, height, view.k >= 1.05 ? { selected, hovered, cell: 84 } : { selected, hovered, cell: 84, only: hubs })
+    for (const label of labels) {
+      const point = projected.get(label.node.id)
+      const dim = neighbours !== undefined && !neighbours.has(label.node.id)
+      context.globalAlpha = dim ? GRAPH_LABEL_ALPHA.dim : GRAPH_LABEL_ALPHA.normal
+      context.fillText(graphLabelText(label.node), label.x + (point.radius || 3) + 5, label.y)
+    }
+  }
+  context.globalAlpha = 1
+}
+
+/** Static fallback when the platform has no 2D context. */
 function GraphImage({ graph, width, height, selected, onSelect }) {
   const nodes = graph.nodes
   const positions = React.useMemo(() => layoutGraph(nodes, graph.edges), [graph])
@@ -276,7 +236,7 @@ function GraphImage({ graph, width, height, selected, onSelect }) {
         x1: a.x + width / 2, y1: a.y + height / 2, x2: b.x + width / 2, y2: b.y + height / 2,
         stroke: 'var(--dsw-alias-border-l2)',
         strokeWidth: 1,
-        opacity: dim ? 0.15 : 0.5,
+        opacity: dim ? 0.2 : 0.5,
       })
     })),
     h('g', null, nodes.map((node) => {
@@ -292,7 +252,7 @@ function GraphImage({ graph, width, height, selected, onSelect }) {
           fill: `var(${GRAPH_LABEL_TOKENS[node.label] || GRAPH_DEFAULT_TOKEN})`,
           stroke: isSelected ? 'var(--dsw-alias-label-primary)' : 'none',
           strokeWidth: isSelected ? 2 : 0,
-          opacity: dim ? 0.2 : 0.95,
+          opacity: dim ? 0.45 : 0.95,
         }),
         h('title', null, `${node.qname}\n${node.label}${node.file ? ` · ${node.file}:${node.line}` : ''}`),
       )
@@ -308,6 +268,8 @@ function GraphCanvas({ graph, selected, onSelect }) {
   const dragRef = React.useRef(null)
   const [size, setSize] = React.useState({ width: 900, height: 520 })
   const [camera, setCamera] = React.useState(null)
+  const [orbit, setOrbit] = React.useState({ yaw: 0, pitch: 0 })
+  const [mode, setMode] = React.useState('flat')
   const [hovered, setHovered] = React.useState(null)
   const [drawable, setDrawable] = React.useState(true)
   const positions = React.useMemo(() => layoutGraph(nodes, edges), [graph])
@@ -320,6 +282,25 @@ function GraphCanvas({ graph, selected, onSelect }) {
     }
     return set
   }, [graph, selected])
+  // The ten busiest nodes keep their names when the zoom is too far out for
+  // every label: an unlabelled dot cloud says "graph" but not "whose graph".
+  const hubs = React.useMemo(() => {
+    const degree = new Map()
+    for (const edge of edges) {
+      degree.set(edge.from, (degree.get(edge.from) || 0) + 1)
+      degree.set(edge.to, (degree.get(edge.to) || 0) + 1)
+    }
+    for (const node of nodes) if (!degree.has(node.id)) degree.set(node.id, 0)
+    const ranked = Array.from(degree.entries())
+      .sort((left, right) => right[1] - left[1] || String(left[0]).localeCompare(String(right[0])))
+      .slice(0, 10)
+    return new Set(ranked.map((entry) => entry[0]))
+  }, [graph])
+  const active = camera === null ? fitCamera(positions, size.width, size.height) : camera
+  const projected = React.useMemo(
+    () => projectGraph(positions, graphView(active, orbit.yaw, orbit.pitch), size.width, size.height),
+    [positions, active.k, active.tx, active.ty, orbit.yaw, orbit.pitch, size.width, size.height],
+  )
 
   // Track the element box so the backing store matches the CSS box.
   React.useEffect(() => {
@@ -345,10 +326,15 @@ function GraphCanvas({ graph, selected, onSelect }) {
   }, [])
 
   const fit = React.useCallback(() => {
-    setCamera(fitCamera(positions, size.width, size.height))
-  }, [positions, size.width, size.height])
+    if (mode === 'flat') {
+      setCamera(fitCamera(positions, size.width, size.height))
+      return
+    }
+    const fitted = fitView(positions, graphView(camera === null ? fitCamera(positions, size.width, size.height) : camera, orbit.yaw, orbit.pitch), size.width, size.height)
+    setCamera({ k: fitted.k, tx: fitted.tx, ty: fitted.ty })
+  }, [mode, positions, size.width, size.height, orbit.yaw, orbit.pitch, camera])
 
-  React.useEffect(() => { fit() }, [fit])
+  React.useEffect(() => { setCamera(fitCamera(positions, size.width, size.height)) }, [positions, size.width, size.height])
 
   // Draw: colours come from the live theme, so light and dark both work.
   React.useEffect(() => {
@@ -369,23 +355,44 @@ function GraphCanvas({ graph, selected, onSelect }) {
     const pixelHeight = Math.max(1, Math.round(size.height * dpr))
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight
-    const active = camera === null ? fitCamera(positions, size.width, size.height) : camera
-    drawGraph(context, {
-      width: size.width,
-      height: size.height,
-      dpr,
-      camera: active,
-      nodes,
-      edges,
-      positions,
-      selected,
-      hovered: hovered === null ? undefined : hovered,
-      neighbours,
-      colours: readGraphColours(canvas),
-    })
+    const colours = readGraphColours(canvas)
+    if (mode === 'flat') {
+      drawGraph(context, {
+        width: size.width,
+        height: size.height,
+        dpr,
+        camera: active,
+        nodes,
+        edges,
+        positions,
+        selected,
+        hovered: hovered === null ? undefined : hovered,
+        neighbours,
+        hubs,
+        colours,
+      })
+    } else {
+      drawGraph3D(context, {
+        width: size.width,
+        height: size.height,
+        dpr,
+        view: graphView(active, orbit.yaw, orbit.pitch),
+        nodes,
+        edges,
+        positions,
+        projected,
+        selected,
+        hovered: hovered === null ? undefined : hovered,
+        neighbours,
+        hubs,
+        colours,
+      })
+    }
     canvas.dataset.zoom = active.k.toFixed(3)
     canvas.dataset.offset = `${Math.round(active.tx)},${Math.round(active.ty)}`
-  }, [graph, positions, camera, selected, hovered, neighbours, size])
+    canvas.dataset.view = mode
+    canvas.dataset.orbit = `${orbit.yaw.toFixed(2)},${orbit.pitch.toFixed(2)}`
+  }, [graph, mode, positions, projected, active, orbit.yaw, orbit.pitch, selected, hovered, neighbours, hubs, size])
 
   // Zoom at the cursor. A native listener so preventDefault is allowed.
   React.useEffect(() => {
@@ -409,12 +416,19 @@ function GraphCanvas({ graph, selected, onSelect }) {
     return { x: (event.clientX || 0) - (rect.left || 0), y: (event.clientY || 0) - (rect.top || 0) }
   }
 
-  const hitAt = (point) => (camera === null ? undefined : graphNodeAt(nodes, positions, camera, point, size.width, size.height))
+  const hitAt = (point) => (mode === 'flat'
+    ? graphNodeAt(nodes, positions, active, point, size.width, size.height)
+    : graphNodeAtProjected(nodes, projected, point, size.width, size.height))
 
   const onMouseDown = (event) => {
     if (event.button !== undefined && event.button !== 0) return
     const point = localPoint(event)
-    dragRef.current = { x: point.x, y: point.y, originX: camera === null ? 0 : camera.tx, originY: camera === null ? 0 : camera.ty, camera, moved: false }
+    dragRef.current = {
+      x: point.x, y: point.y, moved: false,
+      camera: active,
+      orbit,
+      orbiting: mode === 'orbit' && event.shiftKey !== true,
+    }
   }
 
   const onMouseMove = (event) => {
@@ -425,7 +439,13 @@ function GraphCanvas({ graph, selected, onSelect }) {
       const dy = point.y - drag.y
       if (!drag.moved && Math.hypot(dx, dy) > 3) drag.moved = true
       if (drag.moved) {
-        setCamera({ k: drag.camera.k, tx: drag.originX + dx, ty: drag.originY + dy })
+        if (drag.orbiting) {
+          const yaw = drag.orbit.yaw - dx * 0.006
+          const pitch = Math.max(0, Math.min(GRAPH_PITCH_LIMIT, drag.orbit.pitch + dy * 0.005))
+          setOrbit({ yaw, pitch })
+        } else {
+          setCamera({ k: drag.camera.k, tx: drag.camera.tx + dx, ty: drag.camera.ty + dy })
+        }
         return
       }
     }
@@ -451,13 +471,43 @@ function GraphCanvas({ graph, selected, onSelect }) {
     const key = event.key
     const step = 48
     const zoom = (factor) => setCamera((previous) => (previous === null ? previous : zoomAt(previous, factor, size.width / 2, size.height / 2)))
-    if (key === 'ArrowLeft') { setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx + step, ty: previous.ty })); event.preventDefault() }
-    else if (key === 'ArrowRight') { setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx - step, ty: previous.ty })); event.preventDefault() }
-    else if (key === 'ArrowUp') { setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx, ty: previous.ty + step })); event.preventDefault() }
-    else if (key === 'ArrowDown') { setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx, ty: previous.ty - step })); event.preventDefault() }
-    else if (key === '+' || key === '=') { zoom(1.25); event.preventDefault() }
+    if (key === 'ArrowLeft') {
+      if (mode === 'orbit') setOrbit((view) => ({ ...view, yaw: view.yaw + 0.08 }))
+      else setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx + step, ty: previous.ty }))
+      event.preventDefault()
+    } else if (key === 'ArrowRight') {
+      if (mode === 'orbit') setOrbit((view) => ({ ...view, yaw: view.yaw - 0.08 }))
+      else setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx - step, ty: previous.ty }))
+      event.preventDefault()
+    } else if (key === 'ArrowUp') {
+      if (mode === 'orbit') setOrbit((view) => ({ ...view, pitch: Math.max(0, view.pitch - 0.06) }))
+      else setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx, ty: previous.ty + step }))
+      event.preventDefault()
+    } else if (key === 'ArrowDown') {
+      if (mode === 'orbit') setOrbit((view) => ({ ...view, pitch: Math.min(GRAPH_PITCH_LIMIT, view.pitch + 0.06) }))
+      else setCamera((previous) => (previous === null ? previous : { k: previous.k, tx: previous.tx, ty: previous.ty - step }))
+      event.preventDefault()
+    } else if (key === '+' || key === '=') { zoom(1.25); event.preventDefault() }
     else if (key === '-' || key === '_') { zoom(0.8); event.preventDefault() }
     else if (key === '0') { fit(); event.preventDefault() }
+    else if (key === 't' || key === 'T') { topView(); event.preventDefault() }
+  }
+
+  const topView = () => {
+    setOrbit({ yaw: 0, pitch: 0 })
+    setCamera(fitCamera(positions, size.width, size.height))
+  }
+
+  const toggleMode = () => {
+    if (mode === 'flat') {
+      setOrbit(GRAPH_OBLIQUE)
+      const fitted = fitView(positions, graphView({ k: 1, tx: 0, ty: 0 }, GRAPH_OBLIQUE.yaw, GRAPH_OBLIQUE.pitch), size.width, size.height)
+      setCamera({ k: fitted.k, tx: fitted.tx, ty: fitted.ty })
+      setMode('orbit')
+      return
+    }
+    topView()
+    setMode('flat')
   }
 
   if (!drawable) {
@@ -467,7 +517,7 @@ function GraphCanvas({ graph, selected, onSelect }) {
     )
   }
 
-  const zoomPercent = camera === null ? 100 : Math.round(camera.k * 100)
+  const zoomPercent = Math.round(active.k * 100)
   const zoomBy = (factor) => setCamera((previous) => (previous === null ? previous : zoomAt(previous, factor, size.width / 2, size.height / 2)))
   return h('div', { className: 'dsh-loom-graph-wrap', ref: wrapRef },
     h('canvas', {
@@ -475,7 +525,7 @@ function GraphCanvas({ graph, selected, onSelect }) {
       className: 'dsh-loom-graph-canvas',
       tabIndex: 0,
       role: 'img',
-      'aria-label': `Codebase graph: ${nodes.length} nodes, ${edges.length} edges. Drag to pan, scroll to zoom, arrow keys to move.`,
+      'aria-label': `Codebase graph: ${nodes.length} nodes, ${edges.length} edges. Drag to ${mode === 'orbit' ? 'orbit' : 'pan'}, scroll to zoom, arrow keys to move.`,
       onMouseDown,
       onMouseMove,
       onMouseUp,
@@ -486,10 +536,27 @@ function GraphCanvas({ graph, selected, onSelect }) {
       h('button', { type: 'button', className: 'dsh-loom-graph-tool', title: 'Zoom in', onClick: () => zoomBy(1.25) }, '+'),
       h('button', { type: 'button', className: 'dsh-loom-graph-tool', title: 'Zoom out', onClick: () => zoomBy(0.8) }, '−'),
       h('button', { type: 'button', className: 'dsh-loom-graph-tool is-wide', title: 'Fit the graph', onClick: fit }, 'Fit'),
+      h('button', { type: 'button', className: 'dsh-loom-graph-tool is-wide', title: mode === 'flat' ? 'Orbit the graph in 2.5D' : 'Return to the flat view', onClick: toggleMode }, mode === 'flat' ? '3D' : '2D'),
+      mode === 'orbit' ? h('button', { type: 'button', className: 'dsh-loom-graph-tool is-wide', title: 'Back to the top view', onClick: topView }, 'Top') : null,
       h('span', { className: 'dsh-loom-graph-zoom' }, `${zoomPercent}%`),
     ),
-    h('div', { className: 'dsh-loom-graph-note' }, 'drag to pan · scroll to zoom · click a node to inspect'),
+    h('div', { className: 'dsh-loom-graph-note' }, mode === 'flat'
+      ? 'drag to pan · scroll to zoom · click a node to inspect · 3D orbits the same layout'
+      : 'drag to orbit · shift-drag to pan · scroll to zoom · arrows tilt · Top returns to the flat view'),
   )
+}
+
+/** Legend for the labels actually present in this slice. */
+function GraphLegend({ graph }) {
+  const seen = []
+  const kinds = new Set()
+  for (const node of graph.nodes) {
+    if (kinds.has(node.label)) continue
+    kinds.add(node.label)
+    seen.push({ label: node.label, colour: `var(${GRAPH_LABEL_TOKENS[node.label] || GRAPH_DEFAULT_TOKEN})` })
+  }
+  seen.sort((left, right) => left.label.localeCompare(right.label))
+  return h(Legend, { items: seen.slice(0, 10) })
 }
 
 function GraphView({ store, state }) {
@@ -504,28 +571,52 @@ function GraphView({ store, state }) {
     if (projectIdLocal === '') return
     void store.loadGraph({ limit: Number(limit) || 400, label: label.trim() || undefined })
   }
-  const node = selected !== undefined && graph ? graph.nodes.find((entry) => entry.id === selected) : undefined
+  const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : []
+  const edges = graph && Array.isArray(graph.edges) ? graph.edges : []
+  const node = selected !== undefined ? nodes.find((entry) => entry.id === selected) : undefined
+  // The slice the canvas is showing is the truth: keep the box in step with it
+  // instead of leaving a stale default next to a 700-node drawing.
+  React.useEffect(() => {
+    if (nodes.length > 0) setLimit(String(nodes.length))
+  }, [nodes.length])
   return h('div', { className: 'dsh-loom-body' },
-    h('div', { className: 'dsh-loom-form' },
+    h(PageHead, {
+      eyebrow: 'Every edge at once',
+      title: 'Graph',
+      meta: nodes.length === 0 ? 'load a slice of the index to draw it' : `${count(nodes.length)} nodes · ${count(edges.length)} edges${graph.truncated ? ' · truncated slice' : ''}`,
+    }),
+    h('form', { className: 'dsh-loom-form', onSubmit: (event) => { event.preventDefault(); reload() } },
       h('input', { className: 'dsh-loom-input', value: limit, placeholder: 'max nodes', onChange: (event) => setLimit(event.target.value) }),
       h('input', { className: 'dsh-loom-input', value: label, placeholder: 'label (Function, Class, …)', onChange: (event) => setLabel(event.target.value) }),
       h(Button, { onClick: reload }, 'Load slice'),
     ),
-    !graph || !graph.nodes || graph.nodes.length === 0
-      ? h(Empty, { icon: 'graph', title: 'Nothing to draw', hint: 'Index a project, then load a slice.' })
-      : h('div', null,
-        h('div', { className: 'dsh-loom-muted' }, `${count(graph.nodes.length)} nodes · ${count(graph.edges.length)} edges${graph.truncated ? ' · truncated' : ''}`),
-        h(GraphCanvas, { graph, selected, onSelect: setSelected }),
-        node
-          ? h('div', { className: 'dsh-loom-card' },
-            h('div', { className: 'dsh-loom-card-name' }, node.name),
-            h('div', { className: 'dsh-loom-muted' }, `${node.label} · ${node.qname}`),
-            h('div', { className: 'dsh-loom-muted' }, `${node.file || '(no file)'}:${node.line || 0}`),
-            node.props && Object.keys(node.props).length > 0
-              ? h('div', { className: 'dsh-loom-muted' }, Object.entries(node.props).map(([key, value]) => `${key}=${String(value)}`).join(' · '))
-              : null,
-          )
-          : null,
-      ),
+    nodes.length === 0
+      ? h(StateBlock, {
+        icon: 'graph',
+        title: 'Nothing to draw',
+        hint: 'Index a project, then load a slice — 400 nodes is a good first look, 6,000 still moves smoothly.',
+      })
+      : h(Split, {
+        children: [
+          h(Section, { title: 'Canvas', meta: `${count(nodes.length)} nodes · layout runs once per slice` },
+            h(GraphCanvas, { graph, selected, onSelect: setSelected }),
+          ),
+        ],
+        aside: [
+          h(Section, { title: 'Inspector', meta: node === undefined ? 'no node selected' : 'selected' },
+            node === undefined
+              ? h('div', { className: 'dsh-loom-muted' }, 'Click a node to read its qualified name, file and properties. Hovering names it without a click.')
+              : h('div', { className: 'dsh-loom-panel-card dsh-loom-stack' },
+                h('div', { className: 'dsh-loom-card-name' }, node.name),
+                h('div', { className: 'dsh-loom-muted' }, `${node.label} · ${node.qname}`),
+                h('div', { className: 'dsh-loom-mono' }, `${node.file || '(no file)'}:${node.line || 0}`),
+                node.props && Object.keys(node.props).length > 0
+                  ? h('div', { className: 'dsh-loom-muted' }, Object.entries(node.props).map(([key, value]) => `${key}=${String(value)}`).join(' · '))
+                  : null,
+              ),
+          ),
+          h(Section, { title: 'Labels', meta: 'colour by node kind' }, h(GraphLegend, { graph: { nodes } })),
+        ],
+      }),
   )
 }

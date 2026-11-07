@@ -116,17 +116,17 @@ function LanguageBars({ languages }) {
             },
           }),
         ),
-        h('span', { className: 'dsh-loom-muted' }, `${count(files)} files`),
+        h('span', { className: 'dsh-loom-muted' }, `${count(files)} file${files === 1 ? '' : 's'}`),
       ),
     ),
   )
 }
 
-/** Selected project summary: counts, languages, hottest files. */
+/** Selected project: the answer first (counts), then languages and heavy files. */
 function ProjectDetail({ state, store }) {
   const detail = state.detail
   if (detail === null || detail.project === undefined) {
-    return h(Empty, {
+    return h(StateBlock, {
       icon: 'graph',
       title: 'No project selected',
       hint: 'Pick a repository above, or index a new one to build its graph.',
@@ -135,63 +135,60 @@ function ProjectDetail({ state, store }) {
   const project = detail.project
   const stats = detail.stats
   const run = detail.run
+  const statusTone = project.status === 'indexing' ? 'busy' : project.status === 'error' ? 'error' : project.nodes > 0 ? 'ok' : 'idle'
+  const summary = stats === undefined
+    ? h('div', { className: 'dsh-loom-muted' }, 'No graph stored yet.')
+    : h(StatGrid, {
+        stats: [
+          { label: 'Nodes', value: count(stats.nodes) },
+          { label: 'Edges', value: count(stats.edges) },
+          { label: 'Symbols', value: count(stats.symbols) },
+          { label: 'Files', value: count(stats.files), hint: `updated ${ago(stats.updatedAt)}` },
+        ],
+      })
   return h(
     'div',
-    { className: 'dsh-loom-list' },
-    h('div', { className: 'dsh-loom-label' }, 'Summary'),
+    { className: 'dsh-loom-stack' },
+    h(Section, {
+      title: 'Index health',
+      meta: project.root,
+      actions: h(Badge, { tone: statusTone }, project.status),
+    },
+    summary,
+    run !== undefined && run !== null && run.phase !== 'done'
+      ? h('div', { className: 'dsh-loom-row' }, h(Spinner, { label: `${run.phase} — ${count(run.filesDone)}/${count(run.filesTotal)} files` }))
+      : null,
     h(
       'div',
-      { className: 'dsh-loom-card' },
-      h(
-        'div',
-        { className: 'dsh-loom-card-head' },
-        h('span', { className: 'dsh-loom-card-name' }, project.name),
-        h(Badge, { tone: project.status === 'indexing' ? 'busy' : project.status === 'error' ? 'error' : project.nodes > 0 ? 'ok' : 'idle' }, project.status),
-      ),
-      h('div', { className: 'dsh-loom-card-root' }, project.root),
-      stats === undefined
-        ? h('div', { className: 'dsh-loom-muted' }, 'No graph stored yet.')
-        : h(
-            'dl',
-            { className: 'dsh-loom-kv' },
-            h('dt', null, 'Nodes'), h('dd', null, count(stats.nodes)),
-            h('dt', null, 'Edges'), h('dd', null, count(stats.edges)),
-            h('dt', null, 'Symbols'), h('dd', null, count(stats.symbols)),
-            h('dt', null, 'Files'), h('dd', null, count(stats.files)),
-            h('dt', null, 'Updated'), h('dd', null, ago(stats.updatedAt)),
-          ),
-      run !== undefined && run !== null && run.phase !== 'done'
-        ? h('div', { className: 'dsh-loom-row' }, h(Spinner, { label: `${run.phase} — ${count(run.filesDone)}/${count(run.filesTotal)} files` }))
-        : null,
-      h(
-        'div',
-        { className: 'dsh-loom-row' },
-        h(Button, { icon: 'refresh', onClick: () => store.reindexSelected() }, 'Re-index'),
-        project.status === 'indexing' ? h(Button, { icon: 'stop', onClick: () => store.cancelIndex() }, 'Cancel run') : null,
-      ),
+      { className: 'dsh-loom-row' },
+      h(Button, { icon: 'refresh', onClick: () => store.reindexSelected() }, 'Re-index'),
+      project.status === 'indexing' ? h(Button, { icon: 'stop', onClick: () => store.cancelIndex() }, 'Cancel run') : null,
     ),
-    h('div', { className: 'dsh-loom-label' }, 'Languages'),
-    h(LanguageBars, { languages: project.languages }),
-    stats !== undefined && Array.isArray(stats.topFiles) && stats.topFiles.length > 0
-      ? h(
-          'div',
-          null,
-          h('div', { className: 'dsh-loom-label' }, 'Largest files'),
-          h(
-            'div',
-            { className: 'dsh-loom-list' },
-            stats.topFiles.map((entry) =>
-              h(
-                'div',
-                { key: entry.file, className: 'dsh-loom-list-row' },
-                h(Icon, { name: 'file', size: 14 }),
-                h('span', { style: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.file),
-                h('span', { className: 'dsh-loom-muted' }, `${count(entry.count ?? entry.nodes)} nodes`),
+    ),
+    h(Split, {
+      aside: h(Section, { title: 'Languages', meta: `${Object.keys(project.languages || {}).length}` },
+        h(LanguageBars, { languages: project.languages }),
+      ),
+      children: [
+        stats !== undefined && Array.isArray(stats.topFiles) && stats.topFiles.length > 0
+          ? h(Section, { title: 'Largest files', meta: `${stats.topFiles.length} shown` },
+            h('div', { className: 'dsh-loom-list' },
+              stats.topFiles.map((entry) =>
+                h(
+                  'div',
+                  { key: entry.file, className: 'dsh-loom-list-row' },
+                  h(Icon, { name: 'file', size: 14 }),
+                  h('span', { className: 'dsh-loom-grow', title: entry.file }, entry.file),
+                  h('span', { className: 'dsh-loom-muted' }, `${count(entry.count ?? entry.nodes)} nodes`),
+                ),
               ),
             ),
+          )
+          : h(Section, { title: 'Largest files' },
+            h('div', { className: 'dsh-loom-muted' }, 'No file sizes recorded for this graph.'),
           ),
-        )
-      : null,
+      ],
+    }),
   )
 }
 
@@ -203,38 +200,39 @@ function OverviewView({ store, state }) {
   // after a clean load, so only a non-empty message is worth a banner.
   const recoveryText = state.status === null ? '' : String(state.status.recovery?.reason ?? state.status.recovery ?? '').trim()
   const recovery = recoveryText === '' ? null : recoveryText
+  const nodes = projects.reduce((sum, project) => sum + (project.nodes || 0), 0)
+  const edges = projects.reduce((sum, project) => sum + (project.edges || 0), 0)
   return h(
     'div',
-    { className: 'dsh-loom-list' },
+    { className: 'dsh-loom-body' },
+    h(PageHead, {
+      eyebrow: 'Repository memory',
+      title: 'Overview',
+      meta: `${projects.length} repositor${projects.length === 1 ? 'y' : 'ies'} · ${count(nodes)} nodes · ${count(edges)} edges`,
+      actions: [
+        h(Button, { key: 'index', icon: 'plus', primary: projects.length === 0, onClick: () => setIndexing((value) => !value) }, indexing ? 'Hide form' : 'Index repository'),
+        h(Button, { key: 'refresh', icon: 'refresh', onClick: () => store.refresh(), disabled: state.busy }, 'Refresh'),
+      ],
+    }),
     recovery !== null
-      ? h(
-          'div',
-          { className: 'dsh-loom-error' },
-          h('div', null, `Recovered from a damaged store file: ${recovery} (quarantined).`),
-        )
+      ? h('div', { className: 'dsh-loom-error' },
+        h('div', null, `Recovered from a damaged store file: ${recovery} (quarantined).`),
+      )
       : null,
-    h(
-      'div',
-      { className: 'dsh-loom-row' },
-      h('span', { className: 'dsh-loom-title' }, h(Icon, { name: 'folder', size: 15 }), 'Projects'),
-      h('span', { className: 'dsh-loom-muted' }, `${projects.length} indexed`),
-      h('span', { className: 'dsh-loom-spacer' }),
-      h(Button, { icon: 'plus', onClick: () => setIndexing((value) => !value) }, indexing ? 'Hide form' : 'Index repository'),
-      h(Button, { icon: 'refresh', onClick: () => store.refresh(), disabled: state.busy }, 'Refresh'),
-    ),
     indexing
-      ? h('div', { className: 'dsh-loom-card' }, h(IndexForm, { store, state, onDone: () => setIndexing(false) }))
+      ? h(Section, { title: 'Index a repository', meta: 'read once, then queried as a graph' },
+        h(IndexForm, { store, state, onDone: () => setIndexing(false) }),
+      )
       : null,
-    projects.length === 0
-      ? h(Empty, {
+    h(Section, { title: 'Projects', meta: `${projects.length} indexed` },
+      projects.length === 0
+        ? h(StateBlock, {
           icon: 'loom',
           title: 'No repositories indexed yet',
           hint: 'Loom reads a repository once and keeps a graph of its files, symbols and call edges — then hands that graph to your agent as tools.',
           action: h(Button, { primary: true, icon: 'plus', onClick: () => setIndexing(true) }, 'Index your first repository'),
         })
-      : h(
-          'div',
-          { className: 'dsh-loom-cards' },
+        : h('div', { className: 'dsh-loom-cards' },
           projects.map((project) =>
             h(ProjectCard, {
               key: project.id,
@@ -245,6 +243,7 @@ function OverviewView({ store, state }) {
             }),
           ),
         ),
+    ),
     state.selectedId !== null ? h(ProjectDetail, { state, store }) : null,
   )
 }

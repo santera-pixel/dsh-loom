@@ -83,8 +83,16 @@ function AppFooter({ state }) {
 /** The outline tab is the file-outline section on its own. */
 function OutlineView({ state }) {
   const projectId = activeProjectId(state)
-  if (projectId === '') return h(Empty, { icon: 'tree', title: 'No project yet', hint: 'Index a repository in Overview first.' })
-  return h('div', { className: 'dsh-loom-body' }, h(OutlineSection, { projectId }))
+  if (projectId === '') {
+    return h('div', { className: 'dsh-loom-body' },
+      h(PageHead, { eyebrow: 'Structure', title: 'Outline', meta: 'Symbols in one file, in source order' }),
+      h(StateBlock, { icon: 'tree', title: 'No project yet', hint: 'Index a repository in Overview first.' }),
+    )
+  }
+  return h('div', { className: 'dsh-loom-body' },
+    h(PageHead, { eyebrow: 'Structure', title: 'Outline', meta: 'Symbols in one file, in source order' }),
+    h(OutlineSection, { projectId }),
+  )
 }
 
 function viewFor(state, store) {
@@ -113,10 +121,10 @@ function App({ store }) {
   return h('div', { className: 'dsh-loom-panel' },
     h(AppHeader, { state, store }),
     h(TabBar, { state, store }),
-    h('div', { className: 'dsh-loom-body' },
+    h('div', { className: 'dsh-loom-main' },
       state.error !== null ? h(ErrorBanner, { message: state.error, onDismiss: () => store.dismissError(), onRetry: () => store.refresh() }) : null,
       state.notice !== null ? h(NoticeBanner, { message: state.notice, onDismiss: () => store.dismissNotice() }) : null,
-      loading ? h('div', { className: 'dsh-loom-empty' }, h(Spinner, { label: 'Loading Loom' })) : viewFor(state, store),
+      loading ? h('div', { className: 'dsh-loom-body' }, h(StateBlock, { icon: 'loom', title: 'Loading Loom', hint: 'Reading the store and the indexed projects.', action: h(Spinner, { label: 'Working' }) })) : viewFor(state, store),
     ),
     h(AppFooter, { state }),
   )
