@@ -37,7 +37,7 @@
   "scripts": {
     "build": "node build.mjs",
     "prepare": "node build.mjs",
-    "test": "node build.mjs && node tests/smoke.mjs"
+    "test": "node build.mjs && node tests/run.mjs"
   },
   "keywords": [
     "dsh",

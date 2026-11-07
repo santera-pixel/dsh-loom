@@ -11,6 +11,39 @@ export const name = 'dsh-loom'
 export const inject = ['webServer', 'tools']
 
 /**
+ * Internals exposed for the test suites.
+ *
+ * They are stable enough to test against and deliberately not part of the tool
+ * or HTTP surface: nothing outside tests should call them.
+ */
+export const internals = {
+  LoomGraph,
+  LoomStore,
+  extractSource,
+  extractJavaScript,
+  extractMarkdown,
+  buildGraph,
+  walkRepository,
+  qualifiedNameOf,
+  nodeIdOf,
+  edgeIdOf,
+  compileGlobs,
+  writeJsonAtomic,
+  graphSchemaSummary,
+  createLoomHandler,
+  startIndex,
+  waitForIndex,
+  searchGraph,
+  getCodeSnippet,
+  searchCode,
+  outlineFile,
+  symbolRelations,
+  runCypher,
+  unsupportedCypher,
+}
+
+
+/**
  * Mount Loom.
  * @param {import('cordis').Context} ctx
  */

@@ -16,10 +16,10 @@ function hasExtractor(language) {
   return EXTRACTORS[language] !== undefined
 }
 
-/** Normalise extractor output: always the same three arrays. */
+/** Normalise extractor output: always the same four arrays. */
 function extractSource(text, file, language) {
   const extractor = EXTRACTORS[language]
-  if (extractor === undefined) return { language, file, symbols: [], imports: [], calls: [] }
+  if (extractor === undefined) return { language, file, symbols: [], imports: [], calls: [], relations: [] }
   try {
     const result = extractor(text, file)
     return {
@@ -28,9 +28,10 @@ function extractSource(text, file, language) {
       symbols: Array.isArray(result.symbols) ? result.symbols : [],
       imports: Array.isArray(result.imports) ? result.imports : [],
       calls: Array.isArray(result.calls) ? result.calls : [],
+      relations: Array.isArray(result.relations) ? result.relations : [],
     }
   } catch (error) {
     // A hostile or exotic file must never abort a whole index run.
-    return { language, file, symbols: [], imports: [], calls: [], error: errorText(error) }
+    return { language, file, symbols: [], imports: [], calls: [], relations: [], error: errorText(error) }
   }
 }

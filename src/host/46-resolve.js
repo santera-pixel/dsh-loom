@@ -77,6 +77,7 @@ function buildGraph(input) {
   const report = {
     unresolvedImports: [],
     unresolvedCalls: [],
+    unresolvedRelations: [],
     symbols: 0,
     languages: {},
     extractorErrors: [],
@@ -245,9 +246,41 @@ function buildGraph(input) {
     }
   }
 
+  // --- relations (heritage, JSX usage, decorators, raises) -------------------------
+  // Extractors describe these by name; the resolver owns identity, so a relation
+  // lands on the same node a call would have reached.
+  for (const [rel, extract] of extracts) {
+    const fileNode = fileNodes.get(rel)
+    if (fileNode === undefined) continue
+    const localSymbols = symbolsByFile.get(rel) ?? []
+    if (!Array.isArray(extract.relations) || extract.relations.length === 0) continue
+    for (const relation of extract.relations) {
+      const type = typeof relation.type === 'string' ? relation.type : ''
+      const target = typeof relation.target === 'string' ? relation.target : ''
+      if (type === '' || target === '' || !EDGE_TYPES.includes(type)) continue
+      const line = Number(relation.line) || 0
+      const owner = enclosingSymbol(
+        localSymbols.map((entry) => ({ ...entry.symbol, node: entry.node })),
+        line,
+      )
+      const from = owner !== undefined ? owner.node : fileNode
+      let to = localSymbols.find((entry) => entry.symbol.name === target)?.node
+      if (to === undefined) {
+        const matches = graph.nodesNamed(target)
+        if (matches.length === 1) to = matches[0]
+      }
+      if (to === undefined || to.id === from.id) {
+        report.unresolvedRelations.push({ file: rel, line, type, target })
+        continue
+      }
+      graph.addEdge({ type, from: from.id, to: to.id, line })
+    }
+  }
+
   graph.project = project
   report.unresolvedCalls = report.unresolvedCalls.slice(0, 500)
   report.unresolvedImports = report.unresolvedImports.slice(0, 500)
+  report.unresolvedRelations = report.unresolvedRelations.slice(0, 500)
   return { graph, report }
 }
 
