@@ -18,11 +18,11 @@ function record(kind, value) {
 }
 
 /** A request object shaped like the one the web server passes in. */
-function fakeRequest({ method = 'GET', url = '/', body }) {
+function fakeRequest({ method = 'GET', url = '/', body, headers = {} }) {
   const request = new EventEmitter()
   request.method = method
   request.url = url
-  request.headers = { 'content-type': 'application/json' }
+  request.headers = { 'content-type': 'application/json', ...headers }
   request.destroy = () => {
     request.destroyed = true
   }

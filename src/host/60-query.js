@@ -402,6 +402,25 @@ function safeAbsolute(root, file) {
   return absolute
 }
 
+/**
+ * Like `safeAbsolute`, but resolves reparse points (symlinks, junctions) first.
+ *
+ * `safeAbsolute` is a lexical check, so a graph node naming `link/secret.txt`
+ * where `link` is a junction reads outside the root even though the walker
+ * refuses to index such a directory. Anything that opens a file goes through
+ * this variant.
+ */
+async function safeAbsoluteReal(root, file) {
+  const absolute = safeAbsolute(root, file)
+  if (absolute === undefined) return undefined
+  try {
+    const [realRoot, realFile] = await Promise.all([realpath(root), realpath(absolute)])
+    return isInside(realRoot, realFile) ? realFile : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Read a file as text; undefined when unreadable, `binary` when it has NUL bytes. */
 async function readTextSafe(absolute) {
   try {
@@ -437,7 +456,7 @@ async function getCodeSnippet(graph, root, reference, options = {}) {
   if (node === undefined) return undefined
   const file = String(node.file ?? '')
   if (file === '') return undefined
-  const absolute = safeAbsolute(root, file)
+  const absolute = await safeAbsoluteReal(root, file)
   if (absolute === undefined) return undefined
   const settings = options !== null && typeof options === 'object' ? options : {}
   const context = clampInt(settings.context, 0, 40, 3)
@@ -488,7 +507,7 @@ async function searchCode(graph, root, options = {}) {
   for (const file of files) {
     if (matches.length >= limit) break
     if (glob !== undefined && !glob(file)) continue
-    const absolute = safeAbsolute(root, file)
+    const absolute = await safeAbsoluteReal(root, file)
     if (absolute === undefined) {
       skipped += 1
       continue
@@ -553,22 +572,26 @@ function scopeChain(graph, node) {
  * enclosing symbol names and `depth` its length, so the caller can indent
  * without re-resolving the parent graph. File/Folder nodes are not symbols.
  */
-function outlineFile(graph, file) {
+function outlineFile(graph, file, options = {}) {
   const normalized = normalizeRel(file ?? '')
   const nodes = graph !== null && graph !== undefined && typeof graph.nodesInFile === 'function' ? graph.nodesInFile(normalized) : []
-  const symbols = []
+  const wantedLabel = typeof options?.label === 'string' && options.label.trim() !== '' ? options.label.trim().toLowerCase() : ''
+  const limit = clampInt(options?.limit, 1, 2000, 500)
+  const matched = []
   for (const node of nodes) {
     if (node === null || typeof node !== 'object') continue
     if (node.label === 'File' || node.label === 'Folder') continue
+    if (wantedLabel !== '' && String(node.label ?? '').toLowerCase() !== wantedLabel) continue
     const scope = scopeChain(graph, node)
-    symbols.push({
+    matched.push({
       ...node,
       scope,
       depth: scope.length,
       signature: String(node.props?.signature ?? ''),
     })
   }
-  return { file: normalized, count: symbols.length, symbols }
+  const symbols = matched.length > limit ? matched.slice(0, limit) : matched
+  return { file: normalized, count: symbols.length, total: matched.length, truncated: symbols.length < matched.length, symbols }
 }
 
 /** Call a graph method, returning [] instead of throwing. */

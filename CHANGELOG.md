@@ -4,6 +4,42 @@ All notable changes to Loom are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] — 2026-11-07
+
+Security release from an independent adversarial audit (11 probes, every finding reproduced).
+No API, tool name, or store format changed; existing archives load unchanged.
+
+### Security
+
+- **Project ids are validated before they touch the filesystem.** `projectDir()` now requires
+  `/^[a-z0-9][a-z0-9._-]{0,63}$/`, refuses `..` and reserved object keys (`__proto__`,
+  `constructor`, `prototype`), and asserts the resolved directory is inside the store root.
+  Previously `POST /projects/index` accepted a traversal id and `POST /projects/<id>/delete`
+  recursively deleted whatever directory it pointed at.
+- **Cross-site writes are refused.** Non-GET requests carrying `Sec-Fetch-Site: cross-site`,
+  `Origin: null`, or a foreign `Origin` answer 403 `cross_site_refused`. Reads stay open,
+  and clients that send no origin headers (curl, proxies) keep working.
+- **The registry is a null-prototype map**, so `__proto__` and `constructor` can no longer
+  masquerade as projects.
+- **`detect_changes` validates its git revision.** An option-shaped `base`
+  (`--output=<path>`) is refused instead of reaching `git diff`.
+- **Reads resolve reparse points.** Containment is checked against `realpath`, so a junction
+  named in a graph node cannot read outside the project root.
+- **Cypher has a row budget.** A query that would materialise more than 200,000 rows before
+  `LIMIT` fails with an actionable error instead of exhausting the heap.
+
+### Fixed
+
+- `index_repository` with `wait: true` returned in 8 ms with `run: undefined` while the
+  project was still indexing, and its renderer then threw; it now waits for the run.
+- `search_code` printed `undefined match(es) in undefined file(s)` and phantom context
+  lines; it now reports real counts and numbered context.
+- `get_file_outline` ignored its `label` and `limit` arguments; it now filters, clamps, and
+  reports `total`/`truncated`.
+
+### Added
+
+- `tests/security.mjs` (41 checks): every finding above, red against 1.0.0, green here.
 ## [1.0.0] — 2026-11-07
 
 First release. Loom is a native DeepSeek Harness plugin (host half + React panel) that indexes a

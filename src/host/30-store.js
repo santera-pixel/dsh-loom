@@ -71,10 +71,27 @@ function projectIdFor(root) {
   return `${slugOf(basename(absolute))}-${hashHex(toPosix(absolute).toLowerCase(), 8)}`
 }
 
+/**
+ * A project id is a directory name directly under `<home>/projects`, so it is
+ * validated like one: no separators, no `..`, no reserved object keys. Anything
+ * rejected here can never reach `projectDir()`, and therefore can never write
+ * or delete outside the store.
+ */
+const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const RESERVED_PROJECT_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** Is this a project id Loom may use as a directory name? */
+function isValidProjectId(value) {
+  if (typeof value !== 'string') return false
+  if (value === '' || value.includes('..')) return false
+  if (RESERVED_PROJECT_IDS.has(value)) return false
+  return PROJECT_ID_PATTERN.test(value)
+}
+
 /** Normalise a persisted project entry (defensive: old/partial files load). */
 function normalizeProjectEntry(entry) {
   const id = typeof entry?.id === 'string' ? entry.id : ''
-  if (id === '') return undefined
+  if (!isValidProjectId(id)) return undefined
   return {
     id,
     name: typeof entry.name === 'string' && entry.name !== '' ? entry.name : id,
@@ -114,7 +131,7 @@ class LoomStore {
     this.home = home
     this.registryPath = join(home, 'registry.json')
     this.settingsPath = join(home, 'settings.json')
-    this.registry = { version: REGISTRY_VERSION, projects: {}, recovery: '' }
+    this.registry = { version: REGISTRY_VERSION, projects: Object.create(null), recovery: '' }
     this.settings = { ...DEFAULT_SETTINGS }
     this.loaded = false
     this.queue = serialQueue()
@@ -125,9 +142,21 @@ class LoomStore {
     this.graphCacheLimit = 4
   }
 
-  /** Directory that holds one project's files. */
+  /**
+   * Directory that holds one project's files.
+   *
+   * The id is validated twice on purpose: once at the boundary (HTTP/tools) and
+   * once here, because this is the only place that turns an id into a path, and
+   * `removeProject` below turns a path into a recursive delete.
+   */
   projectDir(projectId) {
-    return join(this.home, 'projects', projectId)
+    if (!isValidProjectId(projectId)) throw new Error(`invalid project id: ${String(projectId)}`)
+    const projectsRoot = join(this.home, 'projects')
+    const dir = join(projectsRoot, projectId)
+    if (!isInside(projectsRoot, dir) || resolve(dir) === resolve(projectsRoot)) {
+      throw new Error(`project id escapes the store: ${String(projectId)}`)
+    }
+    return dir
   }
 
   /** Path of one project's graph payload. */
@@ -141,7 +170,7 @@ class LoomStore {
     await mkdir(this.home, { recursive: true })
     const registry = await this.#readJsonQuarantined(this.registryPath, 'registry')
     if (registry && typeof registry === 'object' && registry.projects && typeof registry.projects === 'object') {
-      const projects = {}
+      const projects = Object.create(null)
       for (const [id, entry] of Object.entries(registry.projects)) {
         const normalized = normalizeProjectEntry({ ...entry, id })
         if (normalized !== undefined) projects[id] = normalized

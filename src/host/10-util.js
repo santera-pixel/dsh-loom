@@ -4,7 +4,7 @@
 // atomic JSON writes and a bounded worker pool.
 
 /** Fallback product version; apply() prefers the package.json beside lib/. */
-const LOOM_FALLBACK_VERSION = '1.0.0'
+const LOOM_FALLBACK_VERSION = '1.0.1'
 
 /** Milliseconds since epoch, the one clock the store and the UI agree on. */
 function nowMs() {

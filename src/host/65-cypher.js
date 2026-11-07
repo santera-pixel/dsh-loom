@@ -632,6 +632,23 @@ function bindCypher(row, name, value) {
   return { bindings, cursor: value !== null && typeof value === 'object' && value.id !== undefined && value.name !== undefined ? value.id : row.cursor }
 }
 
+/**
+ * Ceiling on intermediate rows.
+ *
+ * Everything below materialises complete row sets before LIMIT applies (that is
+ * what LIMIT means in Cypher), so `MATCH (a),(b),(c)` on a 100-node graph builds
+ * a million rows and OOMs the host. The budget turns that into a clear error.
+ */
+const MAX_CYPHER_ROWS = 200000
+
+/** Throw once a row set has outgrown the budget. */
+function guardCypherRows(rows) {
+  if (rows.length > MAX_CYPHER_ROWS) {
+    throw new Error(`query matches more than ${MAX_CYPHER_ROWS} rows before LIMIT; add a WHERE clause, narrow the pattern, or aggregate a smaller subset with count(*)`)
+  }
+  return rows
+}
+
 /** Expand one hop from every row. */
 function expandHop(rows, hop, graph) {
   const output = []
@@ -681,6 +698,7 @@ function expandHop(rows, hop, graph) {
         if (hop.variable !== '') bound = bindCypher(bound, hop.variable, hop.maxHops > 1 ? entry.edges.map(cypherEdgeValue) : cypherEdgeValue(entry.edges[entry.edges.length - 1]))
         if (bound === undefined) continue
         output.push({ bindings: bound.bindings, cursor: entry.node.id })
+        guardCypherRows(output)
       }
       frontier = next
     }
@@ -719,6 +737,7 @@ function joinRows(leftRows, rightRows) {
       const bindings = new Map(left.bindings)
       for (const [name, value] of right.bindings) if (!bindings.has(name)) bindings.set(name, value)
       output.push({ bindings, cursor: left.cursor })
+      guardCypherRows(output)
     }
   }
   return output

@@ -78,6 +78,31 @@ function forgetGraph(projectId) {
   GRAPH_CACHE.delete(projectId)
 }
 
+/**
+ * Does this look like a request from another site?
+ *
+ * The panel is a local UI, so every mutating request must come from it. Browsers
+ * label a foreign page's request `Sec-Fetch-Site: cross-site`, which a page
+ * cannot forge, and send an `Origin` that does not match the host. Non-browser
+ * clients (curl, the suites) send neither header and are let through; a spoofed
+ * mismatched Origin is still refused.
+ */
+function crossSiteRefused(request) {
+  const site = typeof request.headers['sec-fetch-site'] === 'string' ? request.headers['sec-fetch-site'].toLowerCase() : ''
+  if (site === 'cross-site') return true
+  if (site === 'same-origin' || site === 'none') return false
+  const origin = request.headers.origin
+  if (origin === undefined || origin === '') return false
+  if (origin === 'null') return true
+  const host = request.headers.host
+  if (typeof host !== 'string' || host === '') return true
+  try {
+    return new URL(origin).host !== host
+  } catch {
+    return true
+  }
+}
+
 /** HTTP handler for everything under ROUTE_PREFIX. */
 function createLoomHandler(services) {
   const store = services.store
@@ -88,6 +113,10 @@ function createLoomHandler(services) {
     const method = (request.method || 'GET').toUpperCase()
     const segments = suffix.split('/').filter((segment) => segment !== '')
     try {
+      if (method !== 'GET' && method !== 'HEAD' && crossSiteRefused(request)) {
+        sendError(response, 403, 'cross-site request refused', 'cross_site_refused')
+        return
+      }
       await store.load()
 
       if (suffix === '/' || suffix === '/health') {
@@ -107,6 +136,11 @@ function createLoomHandler(services) {
 
       if (method === 'POST' && suffix === '/projects/index') {
         const body = await readBody(request)
+        const requestedId = body !== null && typeof body === 'object' && typeof body.projectId === 'string' ? body.projectId.trim() : ''
+        if (requestedId !== '' && !isValidProjectId(requestedId)) {
+          sendError(response, 400, `invalid projectId: ${requestedId}`, 'invalid_project_id')
+          return
+        }
         const started = await startIndex(store, body)
         forgetGraph(started.project.id)
         sendJson(response, 202, started)
@@ -126,7 +160,17 @@ function createLoomHandler(services) {
       }
 
       if (segments[0] === 'projects' && segments[1] !== undefined) {
-        const projectId = decodeURIComponent(segments[1])
+        let projectId = ''
+        try {
+          projectId = decodeURIComponent(segments[1])
+        } catch {
+          sendError(response, 400, 'malformed project id', 'invalid_project_id')
+          return
+        }
+        if (!isValidProjectId(projectId)) {
+          sendError(response, 404, `unknown project: ${projectId}`, 'unknown_project')
+          return
+        }
         const project = store.getProject(projectId)
         if (project === undefined) {
           sendError(response, 404, `unknown project: ${projectId}`, 'unknown_project')

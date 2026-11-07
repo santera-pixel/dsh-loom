@@ -122,7 +122,7 @@ function registerLoomTools(ctx, store) {
           run: publicRun(started.run),
         }
       }
-      const run = await waitForIndex(started.run.id)
+      const run = await waitForIndex(store, started.project.id)
       const project = store.getProject(started.project.id) ?? started.project
       return { status: 'done', project, run: publicRun(run) }
     },
@@ -358,11 +358,15 @@ function registerLoomTools(ctx, store) {
       schema: {},
       render(args, value) {
         if (value.matches.length === 0) return textBlocks(`No matches for ${JSON.stringify(value.pattern)}${value.skipped > 0 ? ` (${value.skipped} files skipped)` : ''}.`)
-        const lines = [`${value.totalMatchCount} match(es) in ${value.fileCount} file(s)${value.truncated ? ', truncated' : ''}:`, '']
+        const fileCount = new Set(value.matches.map((match) => match.file)).size
+        const scannedNote = `${value.scanned} file(s) scanned${value.skipped > 0 ? `, ${value.skipped} skipped` : ''}`
+        const lines = [`${value.matches.length} match(es) in ${fileCount} file(s) (${scannedNote}):`, '']
         for (const match of value.matches) {
           lines.push(`${match.file}:${match.line}: ${match.text}`)
-          for (const before of match.before ?? []) lines.push(`  ${before.line}> ${before.text}`)
-          for (const after of match.after ?? []) lines.push(`  ${after.line}> ${after.text}`)
+          const before = match.before ?? []
+          for (let index = 0; index < before.length; index += 1) lines.push(`  ${match.line - before.length + index}: ${before[index]}`)
+          const after = match.after ?? []
+          for (let index = 0; index < after.length; index += 1) lines.push(`  ${match.line + 1 + index}: ${after[index]}`)
         }
         return textBlocks(lines.join('\n'))
       },

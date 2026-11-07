@@ -183,12 +183,23 @@ function riskOf(changed, callers) {
 }
 
 /**
+ * A revision argument for git. `execFile` avoids a shell, but git still parses
+ * the element as an option, so `--output=<path>` would write a file. Only a
+ * plain ref/range shape is allowed.
+ */
+function safeGitRevision(value) {
+  const text = String(value ?? 'HEAD').trim() || 'HEAD'
+  if (!/^[A-Za-z0-9][A-Za-z0-9._~^/@{}=:+-]*$/.test(text)) throw new Error(`invalid git revision: ${text}`)
+  return text
+}
+
+/**
  * Map a git diff against `base` onto the graph.
  * @returns {{ base: string, available: boolean, reason?: string, files, changed, callers, risk }}
  */
 async function detectChanges(graph, options = {}) {
   const root = options.root
-  const base = String(options.base ?? 'HEAD').trim() || 'HEAD'
+  const base = safeGitRevision(options.base)
   const depth = clampInt(options.callerDepth, 0, 5, 2)
   const scope = String(options.scope ?? 'all')
   if (root === undefined) return { base, available: false, reason: 'no repository root', files: [], changed: [], callers: [], risk: riskOf([], []) }
