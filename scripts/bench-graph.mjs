@@ -2,6 +2,7 @@
 //
 //   node scripts/bench-graph.mjs synth [nodes] [edges]     # synthetic slice
 //   node scripts/bench-graph.mjs graph <graph.json>        # a real stored graph
+//   node scripts/bench-graph.mjs repo <path> [limit]       # index a real repo first
 //
 // Two measurements:
 //   1. layout + projection in Node, using src/client/58-graph-math.js itself.
@@ -14,8 +15,10 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { callRoute, createFakeCtx, waitFor } from '../tests/harness.mjs'
 
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
 const mathSource = readFileSync(join(root, 'src/client/58-graph-math.js'), 'utf8')
@@ -43,9 +46,37 @@ function realGraph(path) {
   return { nodes: graph.nodes ?? [], edges: graph.edges ?? [] }
 }
 
-const graph = mode === 'graph'
-  ? realGraph(process.argv[3])
-  : synthetic(Number(process.argv[3] ?? 6000), Number(process.argv[4] ?? 12000))
+// Index a repository through the real host into a throwaway home, then read
+// the stored graph straight back. Used for the 26k-node UEV measurement.
+async function indexRepository(repoPath, limit) {
+  const home = mkdtempSync(join(tmpdir(), 'loom-bench-home-'))
+  process.env.DSH_HOME = home
+  process.env.DSH_LOOM_VERSION = 'bench'
+  const fake = createFakeCtx()
+  const host = await import(pathToFileURL(join(root, 'lib/index.js')).href)
+  host.apply(fake.ctx)
+  const route = fake.route()
+  const get = async (url) => (await callRoute(route.handler, { method: 'GET', url })).json
+  const post = async (url, body) => (await callRoute(route.handler, { method: 'POST', url, body })).json
+  await get('/dsh-loom/health')
+  const startedAt = Date.now()
+  const accepted = await post('/dsh-loom/projects/index', { root: resolve(repoPath) })
+  const projectId = accepted.project.id
+  const done = await waitFor(async () => {
+    const state = await get(`/dsh-loom/projects/${projectId}`)
+    return state.run !== null && state.run.phase === 'done' ? state : undefined
+  }, { timeoutMs: 20 * 60 * 1000, intervalMs: 250 })
+  console.log(`bench: indexed ${repoPath} -> ${done.project.files} files, ${done.project.nodes} nodes, ${done.project.edges} edges in ${Date.now() - startedAt} ms`)
+  const slice = await get(`/dsh-loom/projects/${projectId}/graph?limit=${limit}`)
+  rmSync(home, { recursive: true, force: true })
+  return { nodes: slice.nodes, edges: slice.edges }
+}
+
+const graph = mode === 'repo'
+  ? await indexRepository(process.argv[3], Number(process.argv[4] ?? 40000))
+  : mode === 'graph'
+    ? realGraph(process.argv[3])
+    : synthetic(Number(process.argv[3] ?? 6000), Number(process.argv[4] ?? 12000))
 
 console.log(`bench: ${graph.nodes.length} nodes, ${graph.edges.length} edges (${mode})`)
 const layoutStarted = process.hrtime.bigint()

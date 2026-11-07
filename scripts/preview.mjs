@@ -174,6 +174,12 @@ const mountScript = `// Render the real panel against the captured payloads, the
     return true
   }
 
+  const clickGraphTool = (label) => {
+    const button = Array.from(document.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === label)
+    if (button === undefined) return false
+    button.click()
+    return true
+  }
   const PREP = {
     async Search() { fill('input[placeholder^="Search symbols"]', route.searchTerm); clickButton('Search') },
     async Outline() { fill('input[placeholder^="src/client"]', route.outlineFile); clickButton('Outline') },
@@ -182,7 +188,14 @@ const mountScript = `// Render the real panel against the captured payloads, the
       if (route.traceTo !== '') fill('input[placeholder="To"]', route.traceTo)
       clickButton('Trace')
     },
-    async Graph() { await wait(700) },
+    async Graph() {
+      await wait(700)
+      // ?view=3d renders the same slice through the oblique camera.
+      if (new URLSearchParams(location.search).get('view') === '3d') {
+        clickGraphTool('3D')
+        await wait(900)
+      }
+    },
   }
 
   ;(async () => {

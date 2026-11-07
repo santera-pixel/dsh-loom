@@ -206,10 +206,12 @@ function graphView(camera, yaw, pitch) {
  * Project the layout through the oblique camera.
  *
  * yaw spins the plane inside its own surface; pitch tips the far edge away from
- * the viewer. At yaw = pitch = 0 this is the identity, which is what makes the
- * default view identical to the flat one. Depth (z) scales size and opacity, so
- * far nodes are smaller and fainter without becoming unreadable: labels keep a
- * minimum alpha of 0.62.
+ * the viewer. At yaw = pitch = 0 and k = 1 this is the identity, which is what
+ * makes the top view identical to the flat one: the same camera fields (k, tx,
+ * ty), the same mapping. Depth (z) scales size and opacity, so far nodes are
+ * smaller and fainter without becoming unreadable: labels keep a minimum alpha
+ * of 0.62. The width and height arguments are accepted for call-site symmetry
+ * with fitCamera; the camera itself carries the offset.
  */
 function projectGraph(positions, view, width, height) {
   const projected = new Map()
@@ -218,8 +220,6 @@ function projectGraph(positions, view, width, height) {
   const cosPitch = Math.cos(view.pitch)
   const sinPitch = Math.sin(view.pitch)
   const distance = view.distance || GRAPH_PERSPECTIVE
-  const centreX = width / 2
-  const centreY = height / 2
   for (const [id, point] of positions) {
     const x = point.x * cosYaw - point.y * sinYaw
     const y = point.x * sinYaw + point.y * cosYaw
@@ -228,8 +228,8 @@ function projectGraph(positions, view, width, height) {
     const z = -y * sinPitch
     const scale = distance / (distance + z)
     projected.set(id, {
-      x: centreX + x * scale * view.k + view.tx,
-      y: centreY + flatY * scale * view.k + view.ty,
+      x: x * scale * view.k + view.tx,
+      y: flatY * scale * view.k + view.ty,
       z,
       scale,
     })

@@ -306,6 +306,7 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
   checker.check('graph paints edges', canvasOps.paths >= 3, `${canvasOps.paths} paths`)
   const fittedZoom = canvas === null ? NaN : Number(canvas.dataset.zoom)
   checker.check('graph camera is fitted on load', Number.isFinite(fittedZoom) && fittedZoom > 0, String(canvas && canvas.dataset.zoom))
+  checker.check('graph starts in the flat view', canvas.dataset.view === 'flat', String(canvas.dataset.view))
 
   if (canvas) {
     canvas.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -400, clientX: 300, clientY: 200, bubbles: true, cancelable: true }))
@@ -332,6 +333,20 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
     canvas.dispatchEvent(new window.KeyboardEvent('keydown', { key: '0', bubbles: true }))
     await flush(8)
     checker.check('the zero key resets the view', canvas.dataset.offset !== offsetBeforeKeys)
+
+    const three = Array.from(container.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === '3D')
+    checker.check('graph offers the oblique view', three !== undefined)
+    if (three) {
+      three.click()
+      await flush(8)
+      checker.check('3D switches to the orbit camera', canvas.dataset.view === 'orbit', String(canvas.dataset.view))
+      checker.check('orbit starts tilted', canvas.dataset.orbit !== '0.00,0.00', String(canvas.dataset.orbit))
+      const flat = Array.from(container.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === '2D')
+      checker.check('the oblique view can return to 2D', flat !== undefined)
+      if (flat) flat.click()
+      await flush(8)
+      checker.check('2D restores the flat camera', canvas.dataset.view === 'flat' && canvas.dataset.orbit === '0.00,0.00', `${canvas.dataset.view} ${canvas.dataset.orbit}`)
+    }
 
     // Refit so every node is inside the viewport, then take the most recent
     // frame: nodes are painted in graph order, so index 2 is `castAll`.

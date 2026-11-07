@@ -108,11 +108,11 @@ function makeGraph(count, edgeCount) {
   const point = math.projectGraph(positions, flat, 600, 400).get('a')
   check(
     'the top view is the identity projection',
-    Math.abs(point.x - (300 + 60)) < 1e-9 && Math.abs(point.y - (200 - 40)) < 1e-9 && point.scale === 1,
+    Math.abs(point.x - 60) < 1e-9 && Math.abs(point.y + 40) < 1e-9 && point.scale === 1,
     JSON.stringify(point),
   )
   const oblique = math.projectGraph(positions, { ...flat, pitch: 1.02 }, 600, 400).get('a')
-  check('a tilt pushes the far edge away and compresses it', oblique.scale < 1 && Math.abs(oblique.y - 200) < 40, JSON.stringify(oblique))
+  check('a tilt pushes the far edge away and compresses it', oblique.scale < 1 && Math.abs(oblique.y) < 40, JSON.stringify(oblique))
   const near = math.projectGraph(new Map([['a', { x: 60, y: 200 }]]), { ...flat, pitch: 1.02 }, 600, 400).get('a')
   check('nearer nodes grow under perspective', near.scale > 1, String(near.scale))
   const fitted = math.fitView(new Map([['a', { x: 600, y: 300 }], ['b', { x: -600, y: -300 }]]), { ...flat, pitch: 0.8 }, 600, 400)
@@ -221,6 +221,19 @@ check('the flat renderer de-duplicates labels through the shared helper', graphS
 check('the oblique renderer keeps glyphs upright', graphSource.includes('context.fillText(graphLabelText'))
 check('the static SVG fallback survives a missing 2D context', graphSource.includes('function GraphImage') && graphSource.includes('setDrawable(false)'))
 check('keyboard parity exists for pan and zoom', graphSource.includes("key === 'ArrowLeft'") && graphSource.includes("key === '+'"))
+
+// 2.5D: the far-to-near order is what makes nodes occlude the edges behind them.
+check('the oblique renderer paints far to near', graphSource.includes('order.sort((left, right) => depthOf(right.node.id) - depthOf(left.node.id)'))
+check('the oblique renderer scales size by depth', graphSource.includes('graphRadius(node, view.k) * position.scale'))
+check('the oblique renderer fades by depth', graphSource.includes('GRAPH_NODE_ALPHA.dim * 0.9'))
+check('labels stay upright (no glyph rotation in the graph)', !graphSource.includes('.rotate(') && graphSource.includes("context.textBaseline = 'middle'"))
+check('the 2D view is the default and is drawn by drawGraph', graphSource.includes("useState('flat')") && graphSource.includes('mode === \'flat\' ?') && graphSource.includes("setMode('orbit')"))
+check('orbit is a direct response, not an animation loop', !graphSource.includes('requestAnimationFrame') && !graphSource.includes('setInterval'))
+const packageJson = JSON.parse(read('package.json'))
+const dependencies = Object.keys(packageJson.dependencies ?? {})
+check('the graph adds no runtime dependency', dependencies.length === 0, dependencies.join(', '))
+const clientRequires = Array.from(clientSource.matchAll(/require\('([^']+)'\)/g)).map((match) => match[1])
+check('the client only requires react', clientRequires.every((name) => name === 'react'), Array.from(new Set(clientRequires)).join(', '))
 
 console.log(`visual: ${checker.passed} checks passed`)
 if (checker.failures.length > 0) {
