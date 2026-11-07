@@ -1,0 +1,266 @@
+// Loom host half — turning extraction results into a graph.
+//
+// This is the only place that decides node identity and edge shape, so the
+// extractors stay pure data producers. The resolver links imports to files or
+// packages, calls to definitions, and records everything it could not resolve
+// in the report instead of silently dropping it.
+
+/** Extensions tried when a relative import omits one. */
+const RESOLVE_EXTENSIONS = Object.freeze([
+  '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.vue', '.svelte', '.py', '.go', '.rs', '.java', '.kt', '.php', '.rb',
+])
+
+/** Extensions for index-file resolution. */
+const INDEX_EXTENSIONS = Object.freeze(['/index.ts', '/index.tsx', '/index.js', '/index.jsx', '/index.mjs', '/mod.rs', '/__init__.py'])
+
+/** Posix dirname that returns '.' for top-level files. */
+function dirnamePosix(file) {
+  const index = file.lastIndexOf('/')
+  return index === -1 ? '.' : file.slice(0, index)
+}
+
+/** Join a posix base directory with a relative specifier, normalising .. */
+function joinPosix(base, specifier) {
+  const parts = base === '.' || base === '' ? [] : base.split('/')
+  for (const segment of String(specifier).split('/')) {
+    if (segment === '' || segment === '.') continue
+    if (segment === '..') parts.pop()
+    else parts.push(segment)
+  }
+  return parts.join('/')
+}
+
+/** True when the specifier is a relative path (not a package, not a URL). */
+function isRelativeSpecifier(specifier) {
+  return specifier.startsWith('./') || specifier.startsWith('../') || specifier === '.' || specifier === '..'
+}
+
+/** True when the specifier is a Node builtin. */
+function isBuiltinSpecifier(specifier) {
+  return specifier.startsWith('node:')
+}
+
+/** Qualified name for a File node: path segments, extension folded away. */
+function fileQName(projectId, file, graph) {
+  const segments = normalizeRel(file).split('/')
+  const last = segments.pop() ?? ''
+  const stem = last.replace(/\.[^.]+$/, '')
+  const base = [projectId, ...segments, stem].filter(Boolean).join('.')
+  if (graph === undefined || !graph.byQName.has(base)) return base
+  const extension = (last.match(/(\.[^.]+)$/) ?? ['', 'file'])[1].replace('.', '_')
+  return `${base}_${extension}`
+}
+
+/** Qualified name for a Package node. */
+function packageQName(projectId, specifier) {
+  return `${projectId}.pkg.${specifier.replace(/[^A-Za-z0-9._@/-]/g, '_')}`
+}
+
+/** Deepest symbol whose line span contains `line` in one file. */
+function enclosingSymbol(symbols, line) {
+  let best
+  for (const symbol of symbols) {
+    if (line < symbol.line) continue
+    if (line > (symbol.endLine || symbol.line)) continue
+    if (best === undefined || symbol.line >= best.line) best = symbol
+  }
+  return best
+}
+
+/**
+ * Build a LoomGraph from a walk result plus per-file extraction results.
+ * `extracts` is a Map<rel, extractor output>.
+ */
+function buildGraph(input) {
+  const { project, files, directories = [], extracts, settings } = input
+  const graph = new LoomGraph(project)
+  const report = {
+    unresolvedImports: [],
+    unresolvedCalls: [],
+    symbols: 0,
+    languages: {},
+    extractorErrors: [],
+  }
+
+  // --- project + folder skeleton -------------------------------------------------
+  const projectNode = graph.addNode({
+    id: nodeIdOf(project.id, 'Project', project.id),
+    label: 'Project',
+    name: project.name,
+    qname: project.id,
+    file: '',
+    line: 0,
+    endLine: 0,
+    props: { root: project.root },
+  })
+
+  const folderNodes = new Map()
+  const ensureFolder = (rel) => {
+    if (rel === '' || rel === '.') return projectNode
+    const existing = folderNodes.get(rel)
+    if (existing !== undefined) return existing
+    const parentRel = dirnamePosix(rel)
+    const parentNode = ensureFolder(parentRel)
+    const node = graph.addNode({
+      id: nodeIdOf(project.id, 'Folder', `${project.id}.${rel.replace(/\//g, '.')}`),
+      label: 'Folder',
+      name: rel.slice(rel.lastIndexOf('/') + 1),
+      qname: `${project.id}.${rel.replace(/\//g, '.')}`,
+      file: '',
+      props: { path: rel },
+    })
+    folderNodes.set(rel, node)
+    graph.addEdge({ type: 'CONTAINS_FOLDER', from: parentNode.id, to: node.id })
+    return node
+  }
+  for (const directory of [...directories].sort((left, right) => left.length - right.length || left.localeCompare(right))) {
+    ensureFolder(normalizeRel(directory))
+  }
+
+  // --- file nodes -----------------------------------------------------------------
+  const fileNodes = new Map()
+  const lowerFileMap = new Map()
+  for (const entry of files) {
+    const parentNode = ensureFolder(dirnamePosix(entry.rel))
+    const node = graph.addNode({
+      id: nodeIdOf(project.id, 'File', fileQName(project.id, entry.rel)),
+      label: 'File',
+      name: entry.rel.slice(entry.rel.lastIndexOf('/') + 1),
+      qname: fileQName(project.id, entry.rel),
+      file: entry.rel,
+      props: { language: entry.language, bytes: entry.size },
+    })
+    fileNodes.set(entry.rel, node)
+    lowerFileMap.set(entry.rel.toLowerCase(), entry.rel)
+    graph.addEdge({ type: 'CONTAINS_FILE', from: parentNode.id, to: node.id })
+    report.languages[entry.language] = (report.languages[entry.language] ?? 0) + 1
+  }
+
+  // --- symbols --------------------------------------------------------------------
+  const symbolsByFile = new Map()
+  for (const [rel, extract] of extracts) {
+    const fileNode = fileNodes.get(rel)
+    if (fileNode === undefined) continue
+    if (extract.error !== undefined) report.extractorErrors.push({ file: rel, error: extract.error })
+    const localSymbols = []
+    const scopeNodes = new Map()
+    for (const symbol of extract.symbols) {
+      const scope = Array.isArray(symbol.scope) ? symbol.scope.filter((part) => typeof part === 'string') : []
+      const qname = qualifiedNameOf(project.id, rel, scope, symbol.name)
+      const parentNode = scope.length > 0 ? scopeNodes.get(scope[scope.length - 1]) : undefined
+      const node = graph.addNode({
+        id: nodeIdOf(project.id, symbol.kind, qname),
+        label: symbol.kind,
+        name: symbol.name,
+        qname,
+        file: rel,
+        line: symbol.line,
+        endLine: symbol.endLine ?? symbol.line,
+        parent: parentNode?.id ?? fileNode.id,
+        props: {
+          ...symbol.props,
+          signature: symbol.signature ?? '',
+          exported: symbol.exported === true,
+        },
+      })
+      localSymbols.push({ node, symbol, scope })
+      if (scope.length === 0) {
+        graph.addEdge({ type: 'DEFINES', from: fileNode.id, to: node.id, line: symbol.line })
+      }
+      if (scope.length > 0) {
+        const owner = scopeNodes.get(scope[scope.length - 1])
+        if (owner !== undefined) graph.addEdge({ type: 'DEFINES_METHOD', from: owner.id, to: node.id, line: symbol.line })
+        else graph.addEdge({ type: 'DEFINES', from: fileNode.id, to: node.id, line: symbol.line })
+      }
+      if (symbol.kind === 'Class' || symbol.kind === 'Interface' || symbol.kind === 'Enum') {
+        scopeNodes.set(symbol.name, node)
+      }
+    }
+    report.symbols += localSymbols.length
+    symbolsByFile.set(rel, localSymbols)
+  }
+
+  // --- imports --------------------------------------------------------------------
+  for (const [rel, extract] of extracts) {
+    const fileNode = fileNodes.get(rel)
+    if (fileNode === undefined) continue
+    for (const record of extract.imports) {
+      const specifier = String(record.specifier ?? '')
+      if (specifier === '') continue
+      if (isRelativeSpecifier(specifier)) {
+        const target = resolveRelativeFile(fileNodes, lowerFileMap, rel, specifier)
+        if (target !== undefined) {
+          const type = record.kind === 'link' ? 'REFERENCES_FILE' : 'IMPORTS'
+          graph.addEdge({ type, from: fileNode.id, to: fileNodes.get(target).id, line: record.line })
+        } else {
+          report.unresolvedImports.push({ file: rel, line: record.line, specifier })
+        }
+        continue
+      }
+      const packageNode = graph.addNode({
+        id: nodeIdOf(project.id, 'Package', packageQName(project.id, specifier)),
+        label: 'Package',
+        name: specifier,
+        qname: packageQName(project.id, specifier),
+        file: '',
+        props: { external: true, builtin: isBuiltinSpecifier(specifier) },
+      })
+      graph.addEdge({ type: 'IMPORTS', from: fileNode.id, to: packageNode.id, line: record.line })
+    }
+  }
+
+  // --- calls ----------------------------------------------------------------------
+  for (const [rel, extract] of extracts) {
+    const localSymbols = symbolsByFile.get(rel) ?? []
+    if (localSymbols.length === 0) continue
+    const byName = new Map()
+    for (const entry of localSymbols) {
+      const list = byName.get(entry.symbol.name)
+      if (list === undefined) byName.set(entry.symbol.name, [entry])
+      else list.push(entry)
+    }
+    for (const call of extract.calls) {
+      const owner = enclosingSymbol(
+        localSymbols.map((entry) => ({ ...entry.symbol, node: entry.node })),
+        call.line,
+      )
+      if (owner === undefined) continue
+      let target = byName.get(call.name)?.[0]?.node
+      if (target === undefined) {
+        const globalMatches = graph.nodesNamed(call.name)
+        if (globalMatches.length === 1) target = globalMatches[0]
+      }
+      if (target === undefined) {
+        report.unresolvedCalls.push({ file: rel, line: call.line, name: call.name })
+        continue
+      }
+      if (target.id === owner.node.id) continue
+      graph.addEdge({
+        type: call.kind === 'construct' ? 'CALL_REFERENCE' : 'CALLS',
+        from: owner.node.id,
+        to: target.id,
+        line: call.line,
+        props: { resolved: 'name' },
+      })
+    }
+  }
+
+  graph.project = project
+  report.unresolvedCalls = report.unresolvedCalls.slice(0, 500)
+  report.unresolvedImports = report.unresolvedImports.slice(0, 500)
+  return { graph, report }
+}
+
+/** Try to resolve a relative import to an indexed file. */
+function resolveRelativeFile(fileNodes, lowerFileMap, fromFile, specifier) {
+  const base = joinPosix(dirnamePosix(fromFile), specifier)
+  const candidates = [base]
+  for (const extension of RESOLVE_EXTENSIONS) candidates.push(`${base}${extension}`)
+  for (const suffix of INDEX_EXTENSIONS) candidates.push(`${base}${suffix}`)
+  for (const candidate of candidates) {
+    if (fileNodes.has(candidate)) return candidate
+    const lower = lowerFileMap.get(candidate.toLowerCase())
+    if (lower !== undefined) return lower
+  }
+  return undefined
+}

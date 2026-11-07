@@ -1,0 +1,223 @@
+// Loom host half — the indexing pipeline.
+//
+//   walk (40) -> extract per language (42/43/44) -> build graph (46) -> persist (30)
+//
+// Runs are tracked in a module-level map so a tool call can start one, a UI poll
+// can watch it, and a second call can cancel it. Every run is cancellable at
+// batch boundaries and every failure lands in the project entry instead of
+// rejecting into the void.
+
+/** Active runs, keyed by project id. */
+const INDEX_RUNS = new Map()
+
+/** How many files are read+parsed at once. */
+const EXTRACT_CONCURRENCY = 8
+
+/** Start (or restart) indexing a project. Returns once the run has started. */
+async function startIndex(store, request) {
+  const root = resolve(String(request?.root ?? request?.path ?? '').trim())
+  if (root === '' || root === resolve('.')) throw new Error('index_repository needs an absolute repository root')
+  const info = await stat(root).catch(() => undefined)
+  if (info === undefined) throw new Error(`path does not exist: ${root}`)
+  if (!info.isDirectory()) throw new Error(`path is not a directory: ${root}`)
+  if (isInside(store.home, root)) throw new Error('refusing to index Loom’s own store directory')
+  if (isInside(root, store.home)) throw new Error('refusing to index a parent of Loom’s own store directory')
+
+  const projectId = typeof request?.projectId === 'string' && request.projectId !== ''
+    ? request.projectId
+    : projectIdFor(root)
+  const existing = store.getProject(projectId)
+  const settings = effectiveSettings({ ...(existing?.settings ?? {}), ...(request?.settings ?? {}) })
+  const project = {
+    id: projectId,
+    name: typeof request?.name === 'string' && request.name.trim() !== ''
+      ? request.name.trim()
+      : existing?.name ?? basename(root),
+    root,
+    createdAt: existing?.createdAt ?? nowMs(),
+    updatedAt: nowMs(),
+    status: 'indexing',
+    lastIndexedAt: existing?.lastIndexedAt ?? 0,
+    durationMs: existing?.durationMs ?? 0,
+    files: existing?.files ?? 0,
+    nodes: existing?.nodes ?? 0,
+    edges: existing?.edges ?? 0,
+    languages: existing?.languages ?? {},
+    error: '',
+    settings,
+  }
+  await store.upsertProject(project)
+
+  const run = {
+    id: `run_${hashHex(`${projectId}-${nowMs()}`, 10)}`,
+    projectId,
+    phase: 'queued',
+    startedAt: nowMs(),
+    finishedAt: 0,
+    filesSeen: 0,
+    filesDone: 0,
+    filesTotal: 0,
+    symbols: 0,
+    nodes: 0,
+    edges: 0,
+    error: '',
+    cancelled: false,
+    signal: { cancelled: false },
+    promise: undefined,
+  }
+  INDEX_RUNS.set(projectId, run)
+  run.promise = executeIndex(store, project, run).catch((error) => {
+    run.error = errorText(error)
+    run.phase = 'failed'
+    run.finishedAt = nowMs()
+    return store
+      .patchProject(projectId, { status: 'error', error: run.error, durationMs: run.finishedAt - run.startedAt })
+      .catch(() => undefined)
+  })
+  return { project: store.getProject(projectId), run: publicRun(run) }
+}
+
+/** The trimmed run shape the tools and routes expose. */
+function publicRun(run) {
+  if (run === undefined) return undefined
+  return {
+    id: run.id,
+    projectId: run.projectId,
+    phase: run.phase,
+    filesSeen: run.filesSeen,
+    filesDone: run.filesDone,
+    filesTotal: run.filesTotal,
+    symbols: run.symbols,
+    nodes: run.nodes,
+    edges: run.edges,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    durationMs: (run.finishedAt || nowMs()) - run.startedAt,
+    error: run.error,
+    cancelled: run.cancelled,
+  }
+}
+
+/** Request cancellation; the run stops at the next batch boundary. */
+function cancelIndex(store, projectId) {
+  const run = INDEX_RUNS.get(projectId)
+  if (run === undefined || run.finishedAt !== 0) return undefined
+  run.signal.cancelled = true
+  run.cancelled = true
+  run.phase = 'cancelling'
+  void store.patchProject(projectId, { status: 'indexing', error: '' }).catch(() => undefined)
+  return publicRun(run)
+}
+
+/** Live run (if any) for a project. */
+function getRun(projectId) {
+  return publicRun(INDEX_RUNS.get(projectId))
+}
+
+/** Wait for a run to settle (used by tests and by index_repository's wait flag). */
+async function waitForIndex(store, projectId) {
+  const run = INDEX_RUNS.get(projectId)
+  if (run === undefined || run.promise === undefined) return getRun(projectId)
+  await run.promise
+  return getRun(projectId)
+}
+
+/** The actual pipeline. */
+async function executeIndex(store, project, run) {
+  const settings = effectiveSettings(project.settings)
+  run.phase = 'walking'
+  const walked = await walkRepository({
+    root: project.root,
+    settings,
+    signal: run.signal,
+    onFile: (count) => {
+      run.filesSeen = count
+    },
+  })
+  if (run.signal.cancelled === true) {
+    await finishCancelled(store, project, run, walked)
+    return
+  }
+
+  run.filesTotal = walked.files.length
+  run.phase = 'extracting'
+  const extracts = new Map()
+  await mapPool(walked.files, EXTRACT_CONCURRENCY, async (entry) => {
+    if (run.signal.cancelled === true) return
+    if (!hasExtractor(entry.language)) {
+      run.filesDone += 1
+      return
+    }
+    try {
+      const text = await readFile(entry.abs, 'utf8')
+      extracts.set(entry.rel, extractSource(text, entry.rel, entry.language))
+    } catch (error) {
+      extracts.set(entry.rel, {
+        language: entry.language,
+        file: entry.rel,
+        symbols: [],
+        imports: [],
+        calls: [],
+        error: errorText(error),
+      })
+    }
+    run.filesDone += 1
+  })
+  if (run.signal.cancelled === true) {
+    await finishCancelled(store, project, run, walked)
+    return
+  }
+
+  run.phase = 'linking'
+  const { graph, report } = buildGraph({
+    project: { id: project.id, name: project.name, root: project.root },
+    files: walked.files,
+    directories: walked.directories,
+    extracts,
+    settings,
+  })
+  let overNodeCap = graph.nodes.size > settings.maxNodes
+  run.nodes = graph.nodes.size
+  run.edges = graph.edges.size
+  run.symbols = report.symbols
+
+  run.phase = 'saving'
+  await store.writeGraph(project.id, graph)
+  const finishedAt = nowMs()
+  run.phase = 'done'
+  run.finishedAt = finishedAt
+  await store.patchProject(project.id, {
+    status: 'idle',
+    error: '',
+    lastIndexedAt: finishedAt,
+    durationMs: finishedAt - run.startedAt,
+    files: walked.files.length,
+    nodes: graph.nodes.size,
+    edges: graph.edges.size,
+    languages: report.languages,
+    settings,
+  })
+  run.report = {
+    files: walked.files.length,
+    skipped: walked.skipped.length,
+    truncated: walked.truncated,
+    overNodeCap,
+    symbols: report.symbols,
+    unresolvedImports: report.unresolvedImports.length,
+    unresolvedCalls: report.unresolvedCalls.length,
+    extractorErrors: report.extractorErrors.length,
+  }
+  return run
+}
+
+/** Persist a cancelled run's partial facts (never leave "indexing" forever). */
+async function finishCancelled(store, project, run, walked) {
+  run.phase = 'cancelled'
+  run.finishedAt = nowMs()
+  await store.patchProject(project.id, {
+    status: 'idle',
+    error: '',
+    durationMs: run.finishedAt - run.startedAt,
+    files: walked.files.length,
+  }).catch(() => undefined)
+}

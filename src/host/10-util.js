@@ -1,0 +1,246 @@
+// Loom host half — small utilities shared by every other part.
+//
+// Deliberately dependency-free: hashing, path normalisation, glob matching,
+// atomic JSON writes and a bounded worker pool.
+
+/** Fallback product version; apply() prefers the package.json beside lib/. */
+const LOOM_FALLBACK_VERSION = '0.1.0'
+
+/** Milliseconds since epoch, the one clock the store and the UI agree on. */
+function nowMs() {
+  return Date.now()
+}
+
+/** ISO timestamp for a millisecond value (or now). */
+function isoOf(ms) {
+  return new Date(typeof ms === 'number' ? ms : nowMs()).toISOString()
+}
+
+/** Short stable hash, used for node ids and revision stamps. */
+function hashHex(text, length = 16) {
+  return createHash('sha1').update(String(text)).digest('hex').slice(0, length)
+}
+
+/** Node id: stable across re-indexes because it is derived from identity, not order. */
+function nodeIdOf(project, label, qname) {
+  return `n_${hashHex(`${project}\u0000${label}\u0000${qname}`, 20)}`
+}
+
+/** Edge id: identity is (type, from, to); a parallel edge folds into the first. */
+function edgeIdOf(type, from, to) {
+  return `e_${hashHex(`${type}\u0000${from}\u0000${to}`, 20)}`
+}
+
+/** Windows-safe relative path: always forward slashes, never a leading ./ */
+function toPosix(value) {
+  return String(value).replace(/\\/g, '/')
+}
+
+/** Normalise a repo-relative path for the graph. */
+function normalizeRel(value) {
+  const posix = toPosix(value).replace(/^\.\//, '')
+  return posix === '' ? '.' : posix
+}
+
+/** Make an absolute path relative to root, in posix form. */
+function relOf(root, absolute) {
+  return normalizeRel(relative(root, absolute))
+}
+
+/** Filesystem-safe slug (project ids, folder names). */
+function slugOf(text) {
+  const slug = String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+  return slug === '' ? 'project' : slug
+}
+
+/** Integer coercion with bounds and a fallback. */
+function clampInt(value, minimum, maximum, fallback) {
+  const number = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(maximum, Math.max(minimum, Math.trunc(number)))
+}
+
+/** Human byte size ("1.4 MB"), used by coverage and status payloads. */
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** Trim long text without splitting a surrogate pair. */
+function trimText(text, max) {
+  const value = String(text ?? '')
+  if (value.length <= max) return value
+  return `${value.slice(0, Math.max(0, max - 1))}…`
+}
+
+/** Escape a literal for use inside a RegExp. */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Expand {a,b} alternatives (no nesting) before compiling a glob. */
+function expandBraces(pattern) {
+  const match = /\{([^{}]*)\}/.exec(pattern)
+  if (match === null) return [pattern]
+  const head = pattern.slice(0, match.index)
+  const tail = pattern.slice(match.index + match[0].length)
+  return match[1]
+    .split(',')
+    .flatMap((option) => expandBraces(`${head}${option}${tail}`))
+}
+
+/**
+ * Compile a glob into a RegExp anchored to the whole relative path.
+ * Supports ** (any depth), * (within a segment), ? (one char) and {a,b}.
+ * A pattern without a slash matches a basename at any depth.
+ */
+function globToRegExp(pattern) {
+  const source = expandBraces(normalizeRel(pattern))
+    .map((variant) => {
+      const anchored = variant.includes('/') ? variant : `**/${variant}`
+      let regex = ''
+      for (let index = 0; index < anchored.length; index += 1) {
+        const char = anchored[index]
+        if (char === '*') {
+          if (anchored[index + 1] === '*') {
+            const atSegmentStart = index === 0 || anchored[index - 1] === '/'
+            const after = anchored[index + 2]
+            if (atSegmentStart && after === '/') {
+              regex += '(?:[^/]+/)*'
+              index += 2
+            } else {
+              regex += '.*'
+              index += 1
+            }
+          } else {
+            regex += '[^/]*'
+          }
+        } else if (char === '?') {
+          regex += '[^/]'
+        } else {
+          regex += escapeRegExp(char)
+        }
+      }
+      return regex
+    })
+    .join('|')
+  return new RegExp(`^(?:${source})$`)
+}
+
+/** Compile a list of globs once; returns a predicate. */
+function compileGlobs(patterns) {
+  const matchers = (Array.isArray(patterns) ? patterns : [])
+    .filter((pattern) => typeof pattern === 'string' && pattern.trim() !== '')
+    .map((pattern) => globToRegExp(pattern.trim()))
+  return (relPath) => matchers.some((matcher) => matcher.test(relPath))
+}
+
+/** Read JSON, returning the fallback when the file is missing or unreadable. */
+async function readJson(file, fallback) {
+  try {
+    const text = await readFile(file, 'utf8')
+    return JSON.parse(text)
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * Write JSON atomically: a sibling temp file, then a rename. A crash leaves the
+ * previous file intact instead of a truncated one.
+ */
+async function writeJsonAtomic(file, value, options = {}) {
+  const pretty = options.pretty === true
+  await mkdir(dirname(file), { recursive: true })
+  const temp = `${file}.tmp-${process.pid}-${hashHex(`${nowMs()}-${Math.random()}`, 8)}`
+  const text = JSON.stringify(value, null, pretty ? 2 : 0)
+  await writeFile(temp, text, 'utf8')
+  await rename(temp, file)
+  return text.length
+}
+
+/** Remove a file, ignoring "already gone". */
+async function removeFile(file) {
+  await rm(file, { force: true })
+}
+
+/** Bounded concurrency map; preserves input order in the result. */
+async function mapPool(items, limit, worker) {
+  const results = new Array(items.length)
+  let cursor = 0
+  const width = Math.max(1, Math.min(limit, items.length))
+  const runners = Array.from({ length: width }, async () => {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      results[index] = await worker(items[index], index)
+    }
+  })
+  await Promise.all(runners)
+  return results
+}
+
+/** Count values into a plain object, sorted by descending count. */
+function countValues(values) {
+  const counts = new Map()
+  for (const value of values) {
+    if (value === undefined || value === null) continue
+    counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((left, right) => right[1] - left[1] || String(left[0]).localeCompare(String(right[0])))
+    .map(([key, count]) => ({ key, count }))
+}
+
+/** Errors become readable strings, never "[object Object]". */
+function errorText(error) {
+  if (error === undefined || error === null) return 'unknown error'
+  if (typeof error === 'string') return error
+  if (error instanceof Error) return error.message || error.name || 'error'
+  return String(error)
+}
+
+/** A promise chain that serialises writes per key (one project, one file). */
+function serialQueue() {
+  let tail = Promise.resolve()
+  return (task) => {
+    const run = tail.then(task, task)
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+}
+
+/** Version banner used by /status and the panel footer. */
+function productVersion() {
+  return process.env.DSH_LOOM_VERSION || LOOM_FALLBACK_VERSION
+}
+
+/** Is this path inside that directory (both absolute)? */
+function isInside(parent, child) {
+  const from = resolve(parent)
+  const to = resolve(child)
+  if (from === to) return true
+  return to.startsWith(from.endsWith(sep) ? from : `${from}${sep}`)
+}
+
+/** Split a possibly-qualified name into its last segment. */
+function lastName(qname) {
+  const value = String(qname ?? '')
+  const dot = value.lastIndexOf('.')
+  return dot === -1 ? value : value.slice(dot + 1)
+}
+
+/** Truthy env flag parsing for opt-in switches. */
+function envFlag(name) {
+  const value = process.env[name]
+  return value === '1' || value === 'true' || value === 'yes'
+}

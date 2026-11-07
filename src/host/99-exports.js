@@ -1,0 +1,51 @@
+// Loom host half — plugin exports.
+//
+// The harness loads this module once per profile: `inject` names the services
+// the mount needs, `apply` wires the store, the HTTP surface and the tools, and
+// every registration is disposed through ctx.effect so a plugin reload leaves no
+// half-mounted routes or tools behind.
+
+export const name = 'dsh-loom'
+
+/** Host services this plugin mounts against. */
+export const inject = ['webServer', 'tools']
+
+/**
+ * Mount Loom.
+ * @param {import('cordis').Context} ctx
+ */
+export function apply(ctx) {
+  const store = new LoomStore()
+
+  // Routes are mounted synchronously (their handler awaits the store itself);
+  // the first load runs in the background so plugin mount stays cheap.
+  const handler = createLoomHandler({ store })
+  ctx.effect(
+    () => ctx.webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, handler }),
+    'dsh-loom: routes',
+  )
+
+  const toolDisposers = registerLoomTools(ctx, store)
+  ctx.effect(
+    () => () => {
+      for (const dispose of toolDisposers) {
+        try {
+          dispose()
+        } catch {
+          // already disposed
+        }
+      }
+    },
+    'dsh-loom: tools',
+  )
+
+  void store
+    .load()
+    .then(() => {
+      const count = store.listProjects().length
+      console.log(`[dsh-loom] host mounted; ${count} project${count === 1 ? '' : 's'} in ${store.home}`)
+    })
+    .catch((error) => {
+      console.warn('[dsh-loom] store failed to load:', errorText(error))
+    })
+}

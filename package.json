@@ -1,0 +1,56 @@
+{
+  "name": "dsh-loom",
+  "version": "0.1.0",
+  "description": "Codebase memory for the DSH Web GUI: a persistent, queryable code intelligence graph (symbols, calls, imports, infra, docs) built natively inside DeepSeek Harness — 17 agent tools plus a Lens-style panel. No external binaries, no MCP bridge.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/en.json": "./locale/en.json",
+    "./locale/zh.json": "./locale/zh.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "src",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": ["slots"],
+      "platform": "web"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepare": "node build.mjs",
+    "test": "node build.mjs && node tests/smoke.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "loom",
+    "code-intelligence",
+    "code-graph",
+    "knowledge-graph"
+  ],
+  "author": "santera-pixel",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
+}

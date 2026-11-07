@@ -1,0 +1,118 @@
+{
+  "meta": {
+    "title": "Loom",
+    "description": "代码库记忆：常驻的代码智能图谱，17 个智能体工具与 Lens 风格面板。",
+    "panel": "Loom",
+    "sidebar": "Loom"
+  },
+  "tabs": {
+    "overview": "概览",
+    "search": "搜索",
+    "outline": "大纲",
+    "trace": "追踪",
+    "architecture": "架构",
+    "graph": "图谱",
+    "schema": "模式",
+    "adr": "决策记录",
+    "settings": "设置"
+  },
+  "common": {
+    "index": "索引",
+    "reindex": "重新索引",
+    "indexing": "索引中…",
+    "cancel": "取消",
+    "close": "关闭",
+    "save": "保存",
+    "delete": "删除",
+    "refresh": "刷新",
+    "loading": "加载中…",
+    "empty": "尚未建立索引",
+    "error": "出错了",
+    "retry": "重试",
+    "files": "文件",
+    "nodes": "节点",
+    "edges": "边",
+    "symbols": "符号",
+    "noProject": "选择一个项目以建立索引并浏览",
+    "copy": "复制",
+    "copied": "已复制"
+  },
+  "overview": {
+    "title": "代码库概览",
+    "projects": "项目",
+    "languages": "语言",
+    "hotspots": "热点",
+    "health": "索引健康",
+    "coverage": "覆盖率",
+    "skipped": "已跳过文件",
+    "unresolved": "未解析导入",
+    "duration": "上次索引",
+    "stale": "已过期"
+  },
+  "search": {
+    "placeholder": "搜索符号、文件、包…",
+    "definitions": "定义",
+    "callers": "调用者",
+    "callees": "被调用",
+    "references": "引用",
+    "results": "结果",
+    "noResults": "没有匹配结果",
+    "score": "评分",
+    "match": "匹配"
+  },
+  "outline": {
+    "title": "文件大纲",
+    "pickFile": "选择一个文件",
+    "filter": "按类型过滤"
+  },
+  "trace": {
+    "title": "追踪路径",
+    "from": "起点符号",
+    "to": "终点符号（可选）",
+    "depth": "深度",
+    "mode": "模式",
+    "run": "追踪",
+    "noPath": "在深度限制内没有找到路径"
+  },
+  "architecture": {
+    "title": "架构",
+    "packages": "包",
+    "routes": "路由",
+    "clusters": "聚类",
+    "hotspots": "热点",
+    "noRoutes": "未检测到 HTTP 路由"
+  },
+  "graph": {
+    "title": "图谱",
+    "layout": "重新布局",
+    "depth": "深度",
+    "focus": "聚焦",
+    "selected": "已选中",
+    "neighbours": "邻居",
+    "hint": "拖动平移 · 滚轮缩放 · 点击节点查看详情"
+  },
+  "schema": {
+    "title": "图谱模式",
+    "labels": "节点类型",
+    "edges": "边类型",
+    "properties": "属性",
+    "counts": "数量"
+  },
+  "adr": {
+    "title": "架构决策",
+    "empty": "该项目尚无决策记录",
+    "sections": "章节",
+    "update": "记录一条决策"
+  },
+  "settings": {
+    "title": "设置",
+    "roots": "额外索引根目录",
+    "excludes": "排除规则",
+    "caps": "上限",
+    "maxFiles": "最大文件数",
+    "maxNodes": "最大节点数",
+    "maxFileSize": "最大文件体积（KB）",
+    "autoIndex": "打开项目时自动索引",
+    "saved": "已保存"
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "meta": {
+    "title": "Loom",
+    "description": "Codebase memory: a persistent code intelligence graph with 17 agent tools and a Lens-style panel.",
+    "panel": "Loom",
+    "sidebar": "Loom"
+  },
+  "tabs": {
+    "overview": "Overview",
+    "search": "Search",
+    "outline": "Outline",
+    "trace": "Trace",
+    "architecture": "Architecture",
+    "graph": "Graph",
+    "schema": "Schema",
+    "adr": "ADR",
+    "settings": "Settings"
+  },
+  "common": {
+    "index": "Index",
+    "reindex": "Re-index",
+    "indexing": "Indexing…",
+    "cancel": "Cancel",
+    "close": "Close",
+    "save": "Save",
+    "delete": "Delete",
+    "refresh": "Refresh",
+    "loading": "Loading…",
+    "empty": "Nothing indexed yet",
+    "error": "Something went wrong",
+    "retry": "Try again",
+    "files": "files",
+    "nodes": "nodes",
+    "edges": "edges",
+    "symbols": "symbols",
+    "noProject": "Select a project to index and explore",
+    "copy": "Copy",
+    "copied": "Copied"
+  },
+  "overview": {
+    "title": "Codebase overview",
+    "projects": "Projects",
+    "languages": "Languages",
+    "hotspots": "Hotspots",
+    "health": "Index health",
+    "coverage": "Coverage",
+    "skipped": "Skipped files",
+    "unresolved": "Unresolved imports",
+    "duration": "Last index",
+    "stale": "Stale"
+  },
+  "search": {
+    "placeholder": "Search symbols, files, packages…",
+    "definitions": "Definitions",
+    "callers": "Callers",
+    "callees": "Callees",
+    "references": "References",
+    "results": "Results",
+    "noResults": "No matches for this query",
+    "score": "Score",
+    "match": "Match"
+  },
+  "outline": {
+    "title": "File outline",
+    "pickFile": "Pick a file",
+    "filter": "Filter by label"
+  },
+  "trace": {
+    "title": "Trace a path",
+    "from": "From symbol",
+    "to": "To symbol (optional)",
+    "depth": "Depth",
+    "mode": "Mode",
+    "run": "Trace",
+    "noPath": "No path found within the depth limit"
+  },
+  "architecture": {
+    "title": "Architecture",
+    "packages": "Packages",
+    "routes": "Routes",
+    "clusters": "Clusters",
+    "hotspots": "Hotspots",
+    "noRoutes": "No HTTP routes detected"
+  },
+  "graph": {
+    "title": "Graph",
+    "layout": "Re-layout",
+    "depth": "Depth",
+    "focus": "Focus",
+    "selected": "Selected",
+    "neighbours": "Neighbours",
+    "hint": "Drag to pan · scroll to zoom · click a node to inspect"
+  },
+  "schema": {
+    "title": "Graph schema",
+    "labels": "Node labels",
+    "edges": "Edge types",
+    "properties": "Properties",
+    "counts": "Counts"
+  },
+  "adr": {
+    "title": "Architecture decisions",
+    "empty": "No decisions recorded for this project",
+    "sections": "Sections",
+    "update": "Record a decision"
+  },
+  "settings": {
+    "title": "Settings",
+    "roots": "Extra index roots",
+    "excludes": "Exclude globs",
+    "caps": "Caps",
+    "maxFiles": "Max files",
+    "maxNodes": "Max nodes",
+    "maxFileSize": "Max file size (KB)",
+    "autoIndex": "Re-index on project open",
+    "saved": "Saved"
+  }
+}

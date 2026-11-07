@@ -1,0 +1,8 @@
+node_modules/
+*.log
+.tmp/
+coverage/
+dist/
+*.tgz
+.DS_Store
+docs/media/shots-local/

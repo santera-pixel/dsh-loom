@@ -1,0 +1,8 @@
+# dsh-loom bundle patch: inserts the plugin row into the web profile roster.
+#
+# The node half (exports ".") runs in the host process and owns the index, the graph
+# store and the /dsh-loom HTTP routes. The `dsh.client` declaration in package.json
+# makes the browser half (exports "./client") load inside the DSH Web GUI.
+- insert:
+    - id: dsh-loom
+      name: dsh-loom

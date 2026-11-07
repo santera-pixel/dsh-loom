@@ -1,0 +1,295 @@
+// Loom host half — persistence.
+//
+// Layout under the DSH home (DSH_HOME wins, else ~/.dsh):
+//
+//   dsh-loom/
+//     registry.json          project cards: root, stats, status, timestamps
+//     settings.json          defaults for indexing (excludes, caps)
+//     projects/<id>/graph.json
+//     projects/<id>/*.corrupt-<ts>   quarantined payloads (never silently dropped)
+//
+// Every write is atomic (temp file + rename) and serialised per key, so a crash
+// or a concurrent tool call cannot interleave two writers into one JSON file.
+
+/** Directory under the DSH home. */
+const LOOM_DIR_NAME = 'dsh-loom'
+
+/** Registry format revision. */
+const REGISTRY_VERSION = 1
+
+/** Default excludes: directories and files that never carry useful symbols. */
+const DEFAULT_EXCLUDES = Object.freeze([
+  '**/node_modules/**',
+  '**/.git/**',
+  '**/.hg/**',
+  '**/.svn/**',
+  '**/dist/**',
+  '**/build/**',
+  '**/out/**',
+  '**/.next/**',
+  '**/.nuxt/**',
+  '**/.svelte-kit/**',
+  '**/coverage/**',
+  '**/vendor/**',
+  '**/.venv/**',
+  '**/venv/**',
+  '**/__pycache__/**',
+  '**/target/**',
+  '**/.idea/**',
+  '**/.vscode/**',
+  '**/.cache/**',
+  '**/*.min.js',
+  '**/*.min.css',
+  '**/*.map',
+  '**/*.lock',
+  '**/package-lock.json',
+  '**/pnpm-lock.yaml',
+  '**/yarn.lock',
+])
+
+/** Indexing defaults; a project may override any of these. */
+const DEFAULT_SETTINGS = Object.freeze({
+  excludes: [...DEFAULT_EXCLUDES],
+  maxFiles: 20000,
+  maxNodes: 400000,
+  maxFileSizeKb: 1024,
+  includeHidden: false,
+  indexTests: true,
+  autoIndex: false,
+})
+
+/** Absolute DSH home. */
+function loomHome() {
+  const override = process.env.DSH_HOME
+  const base = override !== undefined && override.trim() !== '' ? resolve(override) : join(homedir(), '.dsh')
+  return join(base, LOOM_DIR_NAME)
+}
+
+/** Stable project id from its root path: readable slug + path hash. */
+function projectIdFor(root) {
+  const absolute = resolve(root)
+  return `${slugOf(basename(absolute))}-${hashHex(toPosix(absolute).toLowerCase(), 8)}`
+}
+
+/** Normalise a persisted project entry (defensive: old/partial files load). */
+function normalizeProjectEntry(entry) {
+  const id = typeof entry?.id === 'string' ? entry.id : ''
+  if (id === '') return undefined
+  return {
+    id,
+    name: typeof entry.name === 'string' && entry.name !== '' ? entry.name : id,
+    root: typeof entry.root === 'string' ? entry.root : '',
+    createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : nowMs(),
+    updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : nowMs(),
+    status: entry.status === 'indexing' || entry.status === 'error' ? entry.status : 'idle',
+    lastIndexedAt: typeof entry.lastIndexedAt === 'number' ? entry.lastIndexedAt : 0,
+    durationMs: typeof entry.durationMs === 'number' ? entry.durationMs : 0,
+    files: typeof entry.files === 'number' ? entry.files : 0,
+    nodes: typeof entry.nodes === 'number' ? entry.nodes : 0,
+    edges: typeof entry.edges === 'number' ? entry.edges : 0,
+    languages: entry.languages && typeof entry.languages === 'object' ? entry.languages : {},
+    error: typeof entry.error === 'string' ? entry.error : '',
+    settings: entry.settings && typeof entry.settings === 'object' ? entry.settings : {},
+  }
+}
+
+/** Per-project settings = defaults + overrides, clamped. */
+function effectiveSettings(overrides) {
+  const merged = { ...DEFAULT_SETTINGS, ...(overrides ?? {}) }
+  merged.maxFiles = clampInt(merged.maxFiles, 1, 500000, DEFAULT_SETTINGS.maxFiles)
+  merged.maxNodes = clampInt(merged.maxNodes, 100, 5000000, DEFAULT_SETTINGS.maxNodes)
+  merged.maxFileSizeKb = clampInt(merged.maxFileSizeKb, 8, 51200, DEFAULT_SETTINGS.maxFileSizeKb)
+  merged.includeHidden = merged.includeHidden === true
+  merged.indexTests = merged.indexTests !== false
+  merged.autoIndex = merged.autoIndex === true
+  merged.excludes = Array.isArray(merged.excludes)
+    ? merged.excludes.filter((pattern) => typeof pattern === 'string' && pattern.trim() !== '')
+    : [...DEFAULT_EXCLUDES]
+  return merged
+}
+
+/** The store: registry + per-project graph files. */
+class LoomStore {
+  constructor(home = loomHome()) {
+    this.home = home
+    this.registryPath = join(home, 'registry.json')
+    this.settingsPath = join(home, 'settings.json')
+    this.registry = { version: REGISTRY_VERSION, projects: {}, recovery: '' }
+    this.settings = { ...DEFAULT_SETTINGS }
+    this.loaded = false
+    this.queue = serialQueue()
+  }
+
+  /** Directory that holds one project's files. */
+  projectDir(projectId) {
+    return join(this.home, 'projects', projectId)
+  }
+
+  /** Path of one project's graph payload. */
+  graphPath(projectId) {
+    return join(this.projectDir(projectId), 'graph.json')
+  }
+
+  /** Load registry + settings once; never throws on a corrupt file. */
+  async load() {
+    if (this.loaded) return this
+    await mkdir(this.home, { recursive: true })
+    const registry = await this.#readJsonQuarantined(this.registryPath, 'registry')
+    if (registry && typeof registry === 'object' && registry.projects && typeof registry.projects === 'object') {
+      const projects = {}
+      for (const [id, entry] of Object.entries(registry.projects)) {
+        const normalized = normalizeProjectEntry({ ...entry, id })
+        if (normalized !== undefined) projects[id] = normalized
+      }
+      this.registry = {
+        version: REGISTRY_VERSION,
+        projects,
+        recovery: typeof registry.recovery === 'string' ? registry.recovery : '',
+      }
+    }
+    const settings = await this.#readJsonQuarantined(this.settingsPath, 'settings')
+    if (settings && typeof settings === 'object') {
+      this.settings = effectiveSettings({ ...settings, ...(settings.excludes === undefined ? {} : { excludes: settings.excludes }) })
+    }
+    this.loaded = true
+    return this
+  }
+
+  /** Read JSON; on a parse failure move the file aside and report it once. */
+  async #readJsonQuarantined(file, label) {
+    try {
+      const text = await readFile(file, 'utf8')
+      if (text.trim() === '') return undefined
+      return JSON.parse(text)
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return undefined
+      const target = `${file}.corrupt-${nowMs()}`
+      try {
+        await rename(file, target)
+        this.registry.recovery = `${label} was unreadable (${errorText(error)}); moved to ${basename(target)}`
+      } catch {
+        this.registry.recovery = `${label} was unreadable (${errorText(error)}); could not quarantine it`
+      }
+      return undefined
+    }
+  }
+
+  /** Persist the registry (serialised, atomic). */
+  persist() {
+    const payload = { version: REGISTRY_VERSION, projects: this.registry.projects, recovery: this.registry.recovery }
+    return this.queue(() => writeJsonAtomic(this.registryPath, payload))
+  }
+
+  /** Persist settings. */
+  persistSettings() {
+    const payload = { ...this.settings }
+    return this.queue(() => writeJsonAtomic(this.settingsPath, payload))
+  }
+
+  /** All project entries, newest index first. */
+  listProjects() {
+    return Object.values(this.registry.projects).sort(
+      (left, right) => (right.lastIndexedAt || right.updatedAt) - (left.lastIndexedAt || left.updatedAt),
+    )
+  }
+
+  /** One project entry or undefined. */
+  getProject(projectId) {
+    return this.registry.projects[projectId]
+  }
+
+  /** Find a project by id, root path, or name (case-insensitive). */
+  findProject(reference) {
+    const value = String(reference ?? '').trim()
+    if (value === '') return undefined
+    const direct = this.registry.projects[value]
+    if (direct !== undefined) return direct
+    const asPath = resolve(value)
+    for (const entry of Object.values(this.registry.projects)) {
+      if (entry.root !== '' && resolve(entry.root) === asPath) return entry
+    }
+    const lower = value.toLowerCase()
+    return Object.values(this.registry.projects).find((entry) => entry.name.toLowerCase() === lower)
+  }
+
+  /** Insert or replace a project entry and persist. */
+  async upsertProject(entry) {
+    const normalized = normalizeProjectEntry(entry)
+    if (normalized === undefined) throw new Error('project entry needs an id')
+    normalized.updatedAt = nowMs()
+    this.registry.projects[normalized.id] = normalized
+    await this.persist()
+    return normalized
+  }
+
+  /** Apply a patch to one project and persist. */
+  async patchProject(projectId, patch) {
+    const entry = this.registry.projects[projectId]
+    if (entry === undefined) throw new Error(`unknown project: ${projectId}`)
+    const next = normalizeProjectEntry({ ...entry, ...patch, id: projectId })
+    next.updatedAt = nowMs()
+    this.registry.projects[projectId] = next
+    await this.persist()
+    return next
+  }
+
+  /** Delete a project and its graph directory. */
+  async removeProject(projectId) {
+    delete this.registry.projects[projectId]
+    await this.persist()
+    await rm(this.projectDir(projectId), { recursive: true, force: true })
+  }
+
+  /** Read one project graph; a corrupt payload is quarantined, not fatal. */
+  async readGraph(projectId) {
+    const file = this.graphPath(projectId)
+    let text
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return undefined
+      throw error
+    }
+    try {
+      return LoomGraph.fromJSON(JSON.parse(text))
+    } catch (error) {
+      const target = `${file}.corrupt-${nowMs()}`
+      try {
+        await rename(file, target)
+      } catch {
+        // best effort
+      }
+      const message = `graph payload was unreadable (${errorText(error)}); quarantined as ${basename(target)}`
+      await this.patchProject(projectId, { status: 'error', error: message }).catch(() => undefined)
+      return undefined
+    }
+  }
+
+  /** Persist one project graph (serialised, atomic). */
+  writeGraph(projectId, graph) {
+    const file = this.graphPath(projectId)
+    const payload = graph.toJSON()
+    return this.queue(async () => {
+      await mkdir(dirname(file), { recursive: true })
+      return writeJsonAtomic(file, payload)
+    })
+  }
+
+  /** Update settings (merged with defaults) and persist. */
+  async saveSettings(patch) {
+    this.settings = effectiveSettings({ ...this.settings, ...(patch ?? {}) })
+    await this.persistSettings()
+    return this.settings
+  }
+
+  /** A compact status payload for /status and list_projects. */
+  status() {
+    return {
+      home: this.home,
+      version: productVersion(),
+      recovery: this.registry.recovery,
+      settings: this.settings,
+      projects: this.listProjects(),
+    }
+  }
+}
