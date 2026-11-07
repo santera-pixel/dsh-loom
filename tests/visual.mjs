@@ -225,7 +225,7 @@ check('keyboard parity exists for pan and zoom', graphSource.includes("key === '
 // 2.5D: the far-to-near order is what makes nodes occlude the edges behind them.
 check('the oblique renderer paints far to near', graphSource.includes('order.sort((left, right) => depthOf(right.node.id) - depthOf(left.node.id)'))
 check('the oblique renderer scales size by depth', graphSource.includes('graphRadius(node, view.k) * position.scale'))
-check('the oblique renderer fades by depth', graphSource.includes('GRAPH_NODE_ALPHA.dim * 0.9'))
+check('the oblique renderer fades by depth', graphSource.includes('depthFade(position.z)') && graphSource.includes('1 - 0.45 *'))
 check('labels stay upright (no glyph rotation in the graph)', !graphSource.includes('.rotate(') && graphSource.includes("context.textBaseline = 'middle'"))
 check('the 2D view is the default and is drawn by drawGraph', graphSource.includes("useState('flat')") && graphSource.includes('mode === \'flat\' ?') && graphSource.includes("setMode('orbit')"))
 check('orbit is a direct response, not an animation loop', !graphSource.includes('requestAnimationFrame') && !graphSource.includes('setInterval'))
