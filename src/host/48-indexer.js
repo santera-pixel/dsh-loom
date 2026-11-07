@@ -15,8 +15,10 @@ const EXTRACT_CONCURRENCY = 8
 
 /** Start (or restart) indexing a project. Returns once the run has started. */
 async function startIndex(store, request) {
-  const root = resolve(String(request?.root ?? request?.path ?? '').trim())
-  if (root === '' || root === resolve('.')) throw new Error('index_repository needs an absolute repository root')
+  const requested = String(request?.root ?? request?.path ?? '').trim()
+  if (requested === '') throw new Error('index_repository needs an absolute repository root')
+  if (isAbsolute(requested) === false) throw new Error(`repository root must be absolute: ${requested}`)
+  const root = resolve(requested)
   const info = await stat(root).catch(() => undefined)
   if (info === undefined) throw new Error(`path does not exist: ${root}`)
   if (!info.isDirectory()) throw new Error(`path is not a directory: ${root}`)
