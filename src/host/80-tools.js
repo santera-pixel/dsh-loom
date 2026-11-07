@@ -299,7 +299,7 @@ function registerLoomTools(ctx, store) {
       const project = requireProject(store, argString(args, 'project'))
       const graph = await store.openGraph(project.id)
       if (graph === undefined) throw new Error(`project ${project.id} has no graph yet`)
-      const snippet = getCodeSnippet(graph, project.root, reference, { context: clampInt(argInt(args, 'context', 3), 0, 40, 3) })
+      const snippet = await getCodeSnippet(graph, project.root, reference, { context: clampInt(argInt(args, 'context', 3), 0, 40, 3) })
       if (snippet === undefined) return { reference, snippet: undefined }
       return { reference, node: snippet.node, file: snippet.file, snippet: snippet.snippet ?? snippet, truncated: snippet.truncated }
     },
@@ -374,7 +374,7 @@ function registerLoomTools(ctx, store) {
       const project = requireProject(store, argString(args, 'project'))
       const graph = await store.openGraph(project.id)
       if (graph === undefined) throw new Error(`project ${project.id} has no graph yet`)
-      const result = searchCode(graph, project.root, {
+      const result = await searchCode(graph, project.root, {
         pattern,
         regex: argBool(args, 'regex', false),
         caseSensitive: argBool(args, 'caseSensitive', false),

@@ -180,7 +180,7 @@ function createLoomHandler(services) {
             sendJson(response, 200, { file, symbols: [] })
             return
           }
-          sendJson(response, 200, { file, symbols: graph.nodesInFile(file).map(publicNode) })
+          sendJson(response, 200, outlineFile(graph, file))
           return
         }
 
@@ -227,7 +227,7 @@ function createLoomHandler(services) {
             sendJson(response, 200, { reference, snippet: undefined })
             return
           }
-          const snippet = getCodeSnippet(graph, project.root, reference, { context })
+          const snippet = await getCodeSnippet(graph, project.root, reference, { context })
           sendJson(response, 200, snippet === undefined ? { reference, snippet: undefined } : { reference, ...snippet })
           return
         }
@@ -239,17 +239,15 @@ function createLoomHandler(services) {
             sendJson(response, 200, { pattern, matches: [] })
             return
           }
-          sendJson(response, 200, {
+          const found = await searchCode(graph, project.root, {
             pattern,
-            ...searchCode(graph, project.root, {
-              pattern,
-              regex: url.searchParams.get('regex') === '1',
-              caseSensitive: url.searchParams.get('caseSensitive') === '1',
-              glob: url.searchParams.get('glob') ?? '',
-              contextLines: clampInt(url.searchParams.get('context'), 0, 10, 2),
-              limit: clampInt(url.searchParams.get('limit'), 1, 500, 60),
-            }),
+            regex: url.searchParams.get('regex') === '1',
+            caseSensitive: url.searchParams.get('caseSensitive') === '1',
+            glob: url.searchParams.get('glob') ?? '',
+            contextLines: clampInt(url.searchParams.get('context'), 0, 10, 2),
+            limit: clampInt(url.searchParams.get('limit'), 1, 500, 60),
           })
+          sendJson(response, 200, { pattern, ...found })
           return
         }
 
