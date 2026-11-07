@@ -149,6 +149,31 @@ carry `import`/`export`. `docs/CONTRACTS.md` is the seam document (labels, extra
 tool contract, route conventions, theme tokens, test conventions) — read it before adding a part.
 `docs/internals.md` explains the pipeline, the identity rules, and every known limit.
 
+## Relationship to codebase-memory-mcp
+
+Loom is a native re-implementation of the idea behind
+[`DeusData/codebase-memory-mcp`](https://github.com/DeusData/codebase-memory-mcp): one persistent
+graph of a repository that an agent can query instead of grepping. The tool vocabulary deliberately
+follows the upstream MCP server where the two overlap (`list_projects`, `search_graph`, `search_code`,
+`get_code_snippet`, `get_file_outline`, `trace_path`, `detect_changes`, `get_architecture`,
+`check_index_coverage`, `compare_graphs`, `ingest_traces`, `query_graph`, `manage_adr`, …), so a
+prompt written against the MCP server reads the same way here.
+
+What is different is everything underneath, and it is not a drop-in replacement:
+
+| | codebase-memory-mcp | Loom |
+| --- | --- | --- |
+| Transport | MCP server over stdio | native plugin routes + tools, no `mcpServers` entry |
+| Runtime | its own binary/process | runs inside the Harness host process |
+| Parsing | tree-sitter grammars | lexical extractors with comment/string masking |
+| Storage | SQLite | one JSON graph per project under `$DSH_HOME/dsh-loom` |
+| UI | none | nine-tab panel in the Harness Web GUI |
+| Languages | tree-sitter's set | 12 first-class ids, `unknown` files still walked |
+
+If you need tree-sitter's fidelity or a server that other MCP clients can call, use the upstream
+project. Loom trades some precision for zero external dependencies and a panel that only exists here.
+That trade is spelled out in [docs/internals.md](docs/internals.md#limits-and-failure-modes).
+
 ## Known limits
 
 - No tree-sitter: extractors are lexical (comment/string masked) and intentionally conservative.

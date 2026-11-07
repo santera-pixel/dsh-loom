@@ -1,4 +1,4 @@
-﻿// GUI suite: mounts the real client bundle inside jsdom against a fake host.
+// GUI suite: mounts the real client bundle inside jsdom against a fake host.
 //
 // This is the check that the panel actually renders and reacts - the node
 // suites only prove the host side. No network, no harness, no real store.
@@ -154,7 +154,17 @@ checker.check('client exports inject + apply', module.inject.includes('slots') &
 
 const registrations = []
 const slots = {
-  inject(name, callback) { callback() },
+  // The real slot service returns a disposer from \`inject\` that also releases
+  // whatever the callback registered, so the fixture chains them the same way.
+  inject(name, callback) {
+    const inner = callback()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (typeof inner === 'function') inner()
+    }
+  },
   register(spec, component) {
     const entry = { ...spec, component }
     let live = true
@@ -283,6 +293,15 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
 } finally {
   await flush(2)
 }
+
+// Unmount: the plugin registers its teardown through `ctx.effect`, which is how
+// the host disposes a plugin. Every slot entry must be released.
+for (const dispose of disposers.splice(0)) dispose()
+checker.check(
+  'unmount releases the panel and the sidebar entry',
+  registrations.length >= 2 && registrations.every((entry) => entry.disposed === true),
+  registrations.map((entry) => `${entry.name}:${entry.disposed === true}`).join(','),
+)
 
 if (checker.failures.length > 0) {
   console.error('gui: failures:')
