@@ -1,0 +1,293 @@
+﻿// GUI suite: mounts the real client bundle inside jsdom against a fake host.
+//
+// This is the check that the panel actually renders and reacts - the node
+// suites only prove the host side. No network, no harness, no real store.
+
+import { JSDOM } from 'jsdom'
+import { readFileSync } from 'node:fs'
+import { createChecker } from './harness.mjs'
+
+const checker = createChecker()
+
+const NOW = Date.now()
+const PROJECT = {
+  id: 'p1',
+  name: 'demo',
+  root: '/demo',
+  status: 'idle',
+  nodes: 12,
+  edges: 20,
+  files: 3,
+  symbols: 9,
+  languages: { javascript: 2, markdown: 1 },
+  lastIndexedAt: NOW - 60_000,
+}
+
+const GRAPH = {
+  nodes: [
+    { id: 'n1', label: 'Project', name: 'demo', qname: 'demo', file: '', line: 0 },
+    { id: 'n2', label: 'File', name: 'a.js', qname: 'demo.src.a', file: 'src/a.js', line: 1 },
+    { id: 'n3', label: 'Function', name: 'castAll', qname: 'demo.src.a.castAll', file: 'src/a.js', line: 12 },
+    { id: 'n4', label: 'Function', name: 'helper', qname: 'demo.src.b.helper', file: 'src/b.js', line: 6 },
+  ],
+  edges: [
+    { id: 'e1', type: 'CONTAINS_FILE', from: 'n1', to: 'n2', line: 0 },
+    { id: 'e2', type: 'DEFINES', from: 'n2', to: 'n3', line: 12 },
+    { id: 'e3', type: 'CALLS', from: 'n3', to: 'n4', line: 14 },
+  ],
+  truncated: false,
+}
+
+const ROUTES = {
+  '/dsh-loom/status': {
+    version: '0.1.0',
+    home: '/tmp/loom-home',
+    projects: [PROJECT],
+    settings: { excludes: ['node_modules'], maxFiles: 20000, maxNodes: 400000, maxFileSizeKb: 1024, includeHidden: false, indexTests: true, autoIndex: false },
+    runs: [],
+  },
+  '/dsh-loom/projects/p1': {
+    project: PROJECT,
+    run: { id: 'r1', phase: 'done', filesDone: 3, filesTotal: 3, symbols: 9, nodes: 12, edges: 20 },
+    stats: { nodes: 12, edges: 20, symbols: 9, files: 3, byLabel: { Function: 2, File: 2, Project: 1 }, byType: { CALLS: 1, DEFINES: 2 }, topFiles: [{ file: 'src/a.js', nodes: 4 }] },
+    schema: {
+      version: 1,
+      labels: ['File', 'Function', 'Project'],
+      edgeTypes: ['CALLS', 'DEFINES', 'CONTAINS_FILE'],
+      properties: { node: ['name', 'file', 'line'], edge: ['type', 'line'] },
+      qualifiedName: '<project>.<path>.<name>',
+    },
+  },
+  '/dsh-loom/projects/p1/graph': GRAPH,
+  '/dsh-loom/projects/p1/search': {
+    query: 'cast',
+    total: 1,
+    results: [{ id: 'n3', label: 'Function', name: 'castAll', qname: 'demo.src.a.castAll', file: 'src/a.js', line: 12, score: 20, why: 'name exact' }],
+  },
+  '/dsh-loom/projects/p1/snippet': {
+    snippet: { file: 'src/a.js', startLine: 10, endLine: 16, text: 'export function castAll(list) {\n  return list.map((spell) => helper(spell))\n}' },
+  },
+  '/dsh-loom/projects/p1/outline': {
+    file: 'src/a.js',
+    symbols: [
+      { id: 'n3', label: 'Function', name: 'castAll', line: 12 },
+      { id: 'n5', label: 'Class', name: 'Wizard', line: 2 },
+    ],
+  },
+  '/dsh-loom/projects/p1/architecture': {
+    languages: [{ language: 'javascript', files: 2, percent: 66.7 }, { language: 'markdown', files: 1, percent: 33.3 }],
+    packages: [{ name: 'src', files: 2 }, { name: 'docs', files: 1 }],
+    routes: [{ qname: 'demo.src.a.GET', name: 'GET /api/x', file: 'src/a.js', line: 4, props: { method: 'GET' } }],
+    hotspots: [{ qname: 'demo.src.b.helper', name: 'helper', label: 'Function', file: 'src/b.js', line: 6, callers: 9 }],
+    clusters: [{ size: 2, files: ['src/a.js'], fileCount: 1, members: ['demo.src.a.castAll', 'demo.src.b.helper'], label: 'castAll â†” helper' }],
+    entryPoints: [{ qname: 'demo.src.a.castAll', name: 'castAll' }],
+    counts: { nodes: 12, edges: 20, symbols: 9, files: 3, labels: 3, edgesByType: { CALLS: 1 } },
+  },
+  '/dsh-loom/projects/p1/adr': {
+    adr: {
+      projectId: 'p1',
+      sections: { title: 'Loom', status: 'accepted', context: 'need memory', decision: 'build it', consequences: 'none', alternatives: 'MCP' },
+      history: [{ at: NOW - 5000, sections: ['decision'], note: 'initial' }],
+    },
+  },
+  '/dsh-loom/projects/p1/cypher': {
+    columns: ['n.qname', 'n.label'],
+    rows: [['demo.src.a.castAll', 'Function']],
+    rowCount: 1,
+    matched: 1,
+    truncated: false,
+    took: 3,
+  },
+  '/dsh-loom/projects/p1/trace': {
+    from: { qname: 'demo.src.a.castAll' },
+    to: { qname: 'demo.src.b.helper' },
+    depth: 6,
+    direction: 'out',
+    truncated: false,
+    paths: [{ nodes: [GRAPH.nodes[2], GRAPH.nodes[3]], edges: [{ type: 'CALLS' }] }],
+  },
+}
+
+const CALLS = []
+globalThis.fetch = async (url, options) => {
+  const parsed = new URL(String(url), 'http://127.0.0.1:0')
+  const key = parsed.pathname
+  CALLS.push({ key, method: (options && options.method) || 'GET', body: options && options.body })
+  const payload = ROUTES[key]
+  const respond = (status, value) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(value),
+    json: async () => value,
+  })
+  if (payload === undefined) return respond(404, { error: `no fake route ${key}`, code: 'not_found' })
+  return respond(200, payload)
+}
+
+const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { pretendToBeVisual: true })
+const { window } = dom
+globalThis.window = window
+globalThis.document = window.document
+try {
+  Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true })
+} catch {
+  // Node 22+ exposes navigator as a getter; the panel does not read it.
+}
+window.fetch = globalThis.fetch
+
+const React = (await import('react')).default
+const ReactDOMClient = await import('react-dom/client')
+
+// The bundle expects the harness module loader and a `require('react')` shim.
+let factory = null
+window.__ModuleLoader__ = { load({ id, factory: received }) { checker.equal('bundle id', id, 'dsh-loom'); factory = received } }
+const requireShim = (name) => {
+  if (name === 'react') return React
+  throw new Error(`unexpected require(${name}) in the client bundle`)
+}
+const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+new Function('window', 'document', 'require', source)(window, window.document, requireShim)
+checker.check('bundle called the module loader', factory !== null)
+
+const module = factory(requireShim)
+checker.check('client exports inject + apply', module.inject.includes('slots') && typeof module.apply === 'function')
+
+const registrations = []
+const slots = {
+  inject(name, callback) { callback() },
+  register(spec, component) {
+    const entry = { ...spec, component }
+    let live = true
+    registrations.push(entry)
+    return () => { entry.disposed = true; live = false }
+  },
+}
+const disposers = []
+const ctx = { get: (name) => (name === 'slots' ? slots : undefined), effect: (factoryFn) => { const value = factoryFn(); disposers.push(() => { if (typeof value === 'function') value() }) } }
+module.apply(ctx)
+
+const main = registrations.find((entry) => entry.name === 'main')
+const sidebar = registrations.find((entry) => entry.name === 'sidebar.panellist')
+checker.check('registers the main panel', main !== undefined && main.key === 'dsh-loom')
+checker.check('registers a sidebar entry', sidebar !== undefined && sidebar.id === 'dsh-loom' && sidebar.label() === 'Loom')
+
+const container = window.document.getElementById('root')
+const root = ReactDOMClient.createRoot(container)
+const flush = async (times = 6) => {
+  for (let index = 0; index < times; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 12))
+  }
+}
+
+const text = () => container.textContent || ''
+function byText(selector, needle) {
+  return Array.from(container.querySelectorAll(selector)).find((element) => (element.textContent || '').includes(needle))
+}
+function clickTab(label) {
+  const tab = byText('button[role="tab"]', label)
+  checker.check(`tab "${label}" exists`, tab !== undefined)
+  if (tab) tab.click()
+}
+function byButton(label) {
+  return Array.from(container.querySelectorAll('button.dsh-loom-btn')).find((element) => (element.textContent || '').includes(label))
+}
+function typeInto(input, value) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+  setter.call(input, value)
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+}
+
+try {
+  root.render(React.createElement(main.component))
+  await flush(8)
+
+  checker.check('header renders the product name', text().includes('Loom'))
+  checker.check('overview lists the indexed project', text().includes('demo'))
+  checker.check('overview shows node totals', text().includes('12'))
+
+  clickTab('Search')
+  await flush()
+  const searchInput = container.querySelector('input[placeholder^="Search symbols"]')
+  checker.check('search input is present', searchInput !== null)
+  if (searchInput) {
+    typeInto(searchInput, 'cast')
+    byButton('Search').click()
+    await flush(8)
+    checker.check('search results render', text().includes('castAll'))
+    const row = byText('.dsh-loom-list-row', 'castAll')
+    if (row) row.click()
+    await flush(8)
+    checker.check('selecting a hit reads its source', text().includes('export function castAll'))
+  }
+
+  clickTab('Outline')
+  await flush()
+  const outlineInput = container.querySelector('input[placeholder="src/client/10-store.js"]')
+  checker.check('outline input is present', outlineInput !== null)
+  if (outlineInput) {
+    typeInto(outlineInput, 'src/a.js')
+    byButton('Outline').click()
+    await flush(8)
+    checker.check('outline lists symbols', text().includes('Wizard'))
+  }
+
+  clickTab('Trace')
+  await flush()
+  const traceInputs = Array.from(container.querySelectorAll('input[placeholder^="From"]'))
+  checker.check('trace form is present', traceInputs.length === 1)
+  if (traceInputs.length === 1) {
+    typeInto(traceInputs[0], 'demo.src.a.castAll')
+    typeInto(container.querySelector('input[placeholder="To"]'), 'demo.src.b.helper')
+    byButton('Trace').click()
+    await flush(8)
+    checker.check('trace renders a path', text().includes('demo.src.b.helper'))
+  }
+
+  clickTab('Architecture')
+  await flush(8)
+  checker.check('architecture lists languages', text().includes('javascript'))
+  checker.check('architecture lists hotspots', text().includes('helper'))
+  checker.check('architecture lists clusters', text().includes('castAll'))
+
+  clickTab('Graph')
+  await flush(8)
+  checker.check('graph draws an svg', container.querySelector('svg.dsh-loom-svg') !== null)
+  checker.check('graph draws node circles', container.querySelectorAll('svg.dsh-loom-svg circle').length >= 4)
+  checker.check('graph draws edges', container.querySelectorAll('svg.dsh-loom-svg line').length >= 3)
+
+  clickTab('Schema')
+  await flush(8)
+  checker.check('schema shows label counts', text().includes('Function'))
+  checker.check('schema shows edge types', text().includes('CALLS'))
+  const runButton = byButton('Run')
+  if (runButton) {
+    runButton.click()
+    await flush(8)
+    checker.check('cypher console renders a row', text().includes('demo.src.a.castAll'))
+  }
+
+  clickTab('ADR')
+  await flush(8)
+  const adrInput = container.querySelectorAll('.dsh-loom-field input')[0]
+  checker.check('adr renders the saved title', adrInput !== undefined && adrInput !== null && adrInput.value === 'Loom', adrInput ? adrInput.value : 'missing')
+  checker.check('adr shows history', text().includes('decision'))
+
+  clickTab('Settings')
+  await flush(8)
+  checker.check('settings renders the excludes field', text().includes('node_modules'))
+  checker.check('settings renders the max files field', text().includes('Max files'))
+
+  checker.check('no fetch went to an unrouted path', CALLS.every((call) => ROUTES[call.key] !== undefined), JSON.stringify(CALLS.filter((call) => ROUTES[call.key] === undefined)))
+  checker.check('fetch stayed on the plugin prefix', CALLS.every((call) => call.key.startsWith('/dsh-loom/')), JSON.stringify(CALLS.map((call) => call.key)))
+} finally {
+  await flush(2)
+}
+
+if (checker.failures.length > 0) {
+  console.error('gui: failures:')
+  for (const failure of checker.failures) console.error(' - ' + JSON.stringify(failure))
+  console.error('gui: rendered text: ' + JSON.stringify((container.textContent || '').slice(0, 400)))
+  process.exit(1)
+}
+console.log(`gui: ${checker.passed} checks passed`)
+

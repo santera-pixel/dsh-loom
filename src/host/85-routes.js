@@ -185,21 +185,125 @@ function createLoomHandler(services) {
         }
 
         if (method === 'GET' && segments[2] === 'search') {
-          const query = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+          const query = (url.searchParams.get('q') ?? '').trim()
           const limit = clampInt(url.searchParams.get('limit'), 1, 200, 40)
           const graph = await loadGraphCached(store, projectId)
           if (graph === undefined || query === '') {
             sendJson(response, 200, { query, results: [] })
             return
           }
-          const results = []
-          for (const node of graph.nodes.values()) {
-            if (results.length >= limit) break
-            if (node.name.toLowerCase().includes(query) || node.qname.toLowerCase().includes(query)) {
-              results.push(publicNode(node))
-            }
+          const found = searchGraph(graph, { query, limit, file: url.searchParams.get('file') ?? '' })
+          sendJson(response, 200, { query, total: found.total, results: found.results.map((hit) => ({ ...publicNode(hit.node), score: hit.score, why: hit.why })) })
+          return
+        }
+
+        const graphForRead = async () => await loadGraphCached(store, projectId)
+
+        if (method === 'GET' && segments[2] === 'architecture') {
+          const graph = await graphForRead()
+          if (graph === undefined) {
+            sendJson(response, 200, { architecture: undefined })
+            return
           }
-          sendJson(response, 200, { query, results })
+          sendJson(response, 200, { project: publicProject(project), architecture: computeArchitecture(graph) })
+          return
+        }
+
+        if (method === 'GET' && segments[2] === 'coverage') {
+          const graph = await graphForRead()
+          if (graph === undefined) {
+            sendJson(response, 200, { coverage: undefined })
+            return
+          }
+          sendJson(response, 200, { coverage: graphCoverage(graph) })
+          return
+        }
+
+        if (method === 'GET' && segments[2] === 'snippet') {
+          const reference = (url.searchParams.get('reference') ?? '').trim()
+          const context = clampInt(url.searchParams.get('context'), 0, 40, 6)
+          const graph = await graphForRead()
+          if (graph === undefined || reference === '') {
+            sendJson(response, 200, { reference, snippet: undefined })
+            return
+          }
+          const snippet = getCodeSnippet(graph, project.root, reference, { context })
+          sendJson(response, 200, snippet === undefined ? { reference, snippet: undefined } : { reference, ...snippet })
+          return
+        }
+
+        if (method === 'GET' && segments[2] === 'code') {
+          const pattern = (url.searchParams.get('pattern') ?? '').trim()
+          const graph = await graphForRead()
+          if (graph === undefined || pattern === '') {
+            sendJson(response, 200, { pattern, matches: [] })
+            return
+          }
+          sendJson(response, 200, {
+            pattern,
+            ...searchCode(graph, project.root, {
+              pattern,
+              regex: url.searchParams.get('regex') === '1',
+              caseSensitive: url.searchParams.get('caseSensitive') === '1',
+              glob: url.searchParams.get('glob') ?? '',
+              contextLines: clampInt(url.searchParams.get('context'), 0, 10, 2),
+              limit: clampInt(url.searchParams.get('limit'), 1, 500, 60),
+            }),
+          })
+          return
+        }
+
+        if (method === 'GET' && segments[2] === 'trace') {
+          const graph = await graphForRead()
+          const from = (url.searchParams.get('from') ?? '').trim()
+          if (graph === undefined || from === '') {
+            sendJson(response, 200, { paths: [], error: 'from is required' })
+            return
+          }
+          sendJson(response, 200, tracePath(graph, from, (url.searchParams.get('to') ?? '').trim(), {
+            mode: url.searchParams.get('mode') ?? 'calls',
+            direction: url.searchParams.get('direction') ?? 'out',
+            depth: clampInt(url.searchParams.get('depth'), 1, 15, 6),
+            limit: clampInt(url.searchParams.get('limit'), 1, 50, 10),
+          }))
+          return
+        }
+
+        if (method === 'POST' && segments[2] === 'cypher') {
+          const body = await readBody(request)
+          const graph = await graphForRead()
+          if (graph === undefined) throw new Error('project has no graph yet')
+          sendJson(response, 200, runCypher(graph, String(body.cypher ?? ''), { limit: clampInt(body.limit, 1, 5000, 500) }))
+          return
+        }
+
+        if (method === 'GET' && segments[2] === 'adr') {
+          sendJson(response, 200, { project: publicProject(project), adr: await readAdr(store, projectId), sections: ADR_SECTIONS })
+          return
+        }
+
+        if (method === 'POST' && segments[2] === 'adr') {
+          const body = await readBody(request)
+          const sections = body.sections !== null && typeof body.sections === 'object' ? body.sections : {}
+          const adr = body.mode === 'set_sections'
+            ? await setAdrSections(store, projectId, sections, String(body.note ?? ''))
+            : await writeAdr(store, projectId, { sections, note: String(body.note ?? '') })
+          sendJson(response, 200, { adr })
+          return
+        }
+
+        if (method === 'POST' && segments[2] === 'traces') {
+          const body = await readBody(request)
+          const graph = await graphForRead()
+          if (graph === undefined) throw new Error('project has no graph yet')
+          const result = ingestTracePairs(graph, String(body.run ?? `trace-${nowMs()}`), Array.isArray(body.pairs) ? body.pairs : [])
+          if (result.recorded > 0) {
+            graph.updatedAt = isoOf(nowMs())
+            await store.writeGraph(projectId, graph)
+            await store.patchProject(projectId, { nodes: graph.nodes.size, edges: graph.edges.size })
+            forgetGraph(projectId)
+          }
+          sendJson(response, 200, result)
           return
         }
       }
@@ -279,4 +383,21 @@ function graphSlice(graph, options) {
   const ids = new Set(nodes.map((node) => node.id))
   const edges = [...graph.edges.values()].filter((edge) => ids.has(edge.from) && ids.has(edge.to))
   return { nodes: nodes.map(publicNode), edges: edges.slice(0, limit * 6).map(publicEdge), truncated, scope: 'graph' }
+}
+
+/** Wire shape for a project entry. */
+function publicProject(project) {
+  return {
+    id: project.id,
+    name: project.name,
+    root: project.root,
+    status: project.status,
+    nodes: project.nodes,
+    edges: project.edges,
+    files: project.files,
+    symbols: project.symbols,
+    languages: project.languages,
+    lastIndexedAt: project.lastIndexedAt,
+    error: project.error,
+  }
 }

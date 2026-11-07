@@ -1,7 +1,7 @@
 {
   "name": "dsh-loom",
-  "version": "0.1.0",
-  "description": "Codebase memory for the DSH Web GUI: a persistent, queryable code intelligence graph (symbols, calls, imports, infra, docs) built natively inside DeepSeek Harness — 17 agent tools plus a Lens-style panel. No external binaries, no MCP bridge.",
+  "version": "0.1.1",
+  "description": "Codebase memory for the DSH Web GUI: a persistent, queryable code intelligence graph (symbols, calls, imports, infra, docs) built natively inside DeepSeek Harness â€” 17 agent tools plus a Lens-style panel. No external binaries, no MCP bridge.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -27,7 +27,9 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "inject": ["slots"],
+      "inject": [
+        "slots"
+      ],
       "platform": "web"
     }
   },
@@ -52,5 +54,11 @@
   "license": "MIT",
   "publishConfig": {
     "access": "public"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
+

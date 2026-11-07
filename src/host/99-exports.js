@@ -51,6 +51,14 @@ export const internals = {
   riskOf,
   detectChanges,
   compareGraphs,
+  computeArchitecture,
+  graphCoverage,
+  ingestTracePairs,
+  ADR_SECTIONS,
+  emptyAdr,
+  readAdr,
+  writeAdr,
+  setAdrSections,
 }
 
 
@@ -69,19 +77,8 @@ export function apply(ctx) {
     'dsh-loom: routes',
   )
 
-  const toolDisposers = registerLoomTools(ctx, store)
-  ctx.effect(
-    () => () => {
-      for (const dispose of toolDisposers) {
-        try {
-          dispose()
-        } catch {
-          // already disposed
-        }
-      }
-    },
-    'dsh-loom: tools',
-  )
+  const disposeTools = registerLoomTools(ctx, store)
+  ctx.effect(() => disposeTools, 'dsh-loom: tools')
 
   void store
     .load()

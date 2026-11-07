@@ -246,3 +246,23 @@ function compareGraphs(before, after) {
     files: [...perFile.values()].sort((left, right) => right.added + right.removed - (left.added + left.removed)),
   }
 }
+
+/** Record observed caller → callee pairs as trace-tagged CALLS edges. */
+function ingestTracePairs(graph, run, pairs) {
+  const unresolved = []
+  let recorded = 0
+  for (const pair of pairs) {
+    const fromNode = graph.resolveNode(String(pair?.from ?? ''))
+    const toNode = graph.resolveNode(String(pair?.to ?? ''))
+    if (fromNode === undefined || toNode === undefined) {
+      unresolved.push(`${pair?.from} → ${pair?.to}`)
+      continue
+    }
+    const count = clampInt(Number(pair?.count ?? 1), 1, 1000000, 1)
+    const existing = graph.outgoing(fromNode.id, ['CALLS']).find((edge) => edge.to === toNode.id && edge.props?.source === 'trace')
+    if (existing !== undefined) existing.props = { ...existing.props, count: (existing.props.count ?? 0) + count, run }
+    else graph.addEdge(makeEdge({ type: 'CALLS', from: fromNode.id, to: toNode.id, props: { source: 'trace', run, count } }))
+    recorded += 1
+  }
+  return { run, pairs: pairs.length, recorded, unresolved }
+}
