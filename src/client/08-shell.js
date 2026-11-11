@@ -48,7 +48,7 @@ function RunProgress({ run }) {
   const label = total > 0 ? `${count(done)}/${count(total)} files` : String(run.phase || 'indexing')
   return h(
     'span',
-    { className: 'dsh-loom-runbar', title: `${run.phase || 'indexing'} — ${label}`, 'aria-label': `Indexing ${label}` },
+    { className: 'dsh-loom-runbar', title: `${run.phase || 'indexing'}: ${label}`, 'aria-label': `Indexing ${label}` },
     h('span', { className: 'dsh-loom-runbar-track' }, h('span', { className: 'dsh-loom-runbar-fill', style: { transform: `scaleX(${percent / 100})` } })),
     h('span', { className: 'dsh-loom-runbar-label mono' }, percent > 0 ? `${percent}%` : String(run.phase || '…')),
   )
@@ -88,7 +88,7 @@ function ProjectSwitcher({ state, store }) {
         className: 'dsh-loom-switcher-button',
         'aria-haspopup': 'listbox',
         'aria-expanded': open ? 'true' : 'false',
-        title: project === null ? 'No project loaded' : `${project.name} — ${project.root}`,
+        title: project === null ? 'No project loaded' : `${project.name} · ${project.root}`,
         onClick: () => setOpen((value) => !value),
       },
       h(Icon, { name: 'folder', size: 13 }),
@@ -100,7 +100,7 @@ function ProjectSwitcher({ state, store }) {
           'div',
           { className: 'dsh-loom-switcher-menu', role: 'listbox', 'aria-label': 'Projects' },
           projects.length === 0
-            ? h('div', { className: 'dsh-loom-switcher-empty' }, 'No projects yet — index one in Overview.')
+            ? h('div', { className: 'dsh-loom-switcher-empty' }, 'No projects yet. Index one in Overview.')
             : projects.map((entry) =>
                 h(
                   'button',

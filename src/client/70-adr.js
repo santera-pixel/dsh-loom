@@ -71,10 +71,10 @@ function AdrView({ store, state }) {
         ),
       ],
       aside: [
-        h('p', { className: 'dsh-loom-prose' }, 'The graph knows what calls what. This tab is for the reason the edge exists at all — it is never inferred from code.'),
+        h('p', { className: 'dsh-loom-prose' }, 'The graph knows what calls what. This tab is for the reason the edge exists at all. It is never inferred from code.'),
         h(Section, { title: 'Recent history', meta: `${history.length}` },
           history.length === 0
-            ? h('div', { className: 'dsh-loom-muted' }, 'No saves yet — the first one starts the history.')
+            ? h('div', { className: 'dsh-loom-muted' }, 'No saves yet. The first one starts the history.')
             : h('div', { className: 'dsh-loom-list' },
               history.map((entry, index) => h('div', { key: index, className: 'dsh-loom-list-row' },
                 h('div', { className: 'dsh-loom-row' },

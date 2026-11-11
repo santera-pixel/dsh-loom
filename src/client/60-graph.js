@@ -1,6 +1,6 @@
 // Graph tab: the whole index at a glance.
 //
-// The layout runs once per slice — deterministic, no animation loop — and a
+// The layout runs once per slice, deterministic, no animation loop, and a
 // canvas camera does the exploring: drag to pan, wheel to zoom at the cursor,
 // click to inspect. One canvas keeps a 6,000-node slice cheap where one DOM
 // element per node does not. The same layout is also viewable through a 2.5D
@@ -63,7 +63,7 @@ function readGraphColours(element) {
  *
  * The graph never requires WebGL2: the Canvas2D renderer is the guaranteed
  * path. Chromium deprecated the automatic SwiftShader fallback, so a GPU-less
- * host must not be able to blank the tab — this only records whether WebGL2 is
+ * host must not be able to blank the tab, this only records whether WebGL2 is
  * actually usable, for diagnostics and for a future renderer. A context is
  * "usable" only if it exposes real shader entry points, which is also what
  * keeps the jsdom test doubles from being mistaken for a GPU.
@@ -160,7 +160,7 @@ function drawGraph(context, options) {
 
 /**
  * Paint one oblique frame. Nodes are sorted far-to-near so a near node covers
- * the edges behind it — the occlusion cue that makes depth legible without
+ * the edges behind it, the occlusion cue that makes depth legible without
  * stereo. Glyphs stay screen-aligned, so labels are as readable at a tilt as
  * they are from the top.
  */
@@ -636,7 +636,7 @@ function GraphView({ store, state }) {
       ? h(StateBlock, {
         icon: 'graph',
         title: 'Nothing to draw',
-        hint: 'Index a project, then load a slice — 400 nodes is a good first look, 6,000 still moves smoothly.',
+        hint: 'Index a project, then load a slice. 400 nodes is a good first look; 6,000 still moves smoothly.',
       })
       : h(Split, {
         children: [

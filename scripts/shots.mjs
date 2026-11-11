@@ -50,7 +50,7 @@ if (chrome === undefined) {
 const page = pathToFileURL(join(previewDir, 'index.html')).href
 mkdirSync(mediaDir, { recursive: true })
 
-function shoot(label, query, budgetMs) {
+function shoot(label, query, budgetMs, width = 1400) {
   const name = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   const out = join(mediaDir, `${name}.png`)
   rmSync(out, { force: true })
@@ -62,7 +62,7 @@ function shoot(label, query, budgetMs) {
     '--no-default-browser-check',
     '--disable-extensions',
     '--force-device-scale-factor=2',
-    '--window-size=1400,880',
+    `--window-size=${width},880`,
     `--virtual-time-budget=${budgetMs}`,
     `--screenshot=${out}`,
     `${page}?${query}`,
@@ -89,3 +89,6 @@ shoot('Overview Form', 'tab=Overview&form=1', 7000)
 // The shell: the project switcher menu, and the command palette over the panel.
 shoot('Projects', 'tab=Overview&switch=1', 7000)
 shoot('Palette', 'tab=Overview&palette=1', 7000)
+
+// The narrow panel: the rail collapses and nothing overflows sideways.
+shoot('Narrow', 'tab=Search', 7000, 900)

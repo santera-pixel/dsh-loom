@@ -1,5 +1,5 @@
 // Explore tab: ranked graph search, plus a source reader for the selected hit.
-// The outline lives here too — reading a file and searching the graph are the
+// The outline lives here too, reading a file and searching the graph are the
 // same "where is this thing" question at two different zooms.
 
 function SearchRow({ hit, selected, onSelect }) {
@@ -63,7 +63,7 @@ function SearchView({ store, state }) {
           submitted === '' ? h(StateBlock, {
             icon: 'search',
             title: 'Search the graph',
-            hint: 'Names, signatures and paths are all indexed — try “parse”, “Config”, or a file name.',
+            hint: 'Names, signatures and paths are all indexed. Try “parse”, “Config”, or a file name.',
           }) : results.length === 0 ? h(StateBlock, {
             icon: 'search',
             title: 'No matches',
@@ -108,6 +108,6 @@ function OutlineSection({ projectId }) {
           h('span', null, node.name),
         ),
       )))
-      : h('div', { className: 'dsh-loom-muted' }, 'No symbols in that file — check the path is repository-relative.'),
+      : h('div', { className: 'dsh-loom-muted' }, 'No symbols in that file. Check the path is repository-relative.'),
   )
 }

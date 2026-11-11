@@ -1,4 +1,4 @@
-// Loom client half — boot: React access, API helper, icons, design tokens, CSS.
+// Loom client half, boot: React access, API helper, icons, design tokens, CSS.
 //
 // The browser bundle is a single module built from src/client/*.js. It never
 // imports from the shell: React arrives through the module factory's `require`,
@@ -172,7 +172,7 @@ const BASE_CSS = `
 .dsh-loom-muted{color:var(--dsw-alias-label-secondary);font-size:12px}
 .dsh-loom-btn{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
 .dsh-loom-btn:hover:not(:disabled){border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-overlay)}
-.dsh-loom-btn:disabled{opacity:.5;cursor:default}
+.dsh-loom-btn:disabled{opacity:.5;cursor:not-allowed}
 .dsh-loom-btn.is-primary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
 .dsh-loom-btn.is-danger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
 .dsh-loom-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}

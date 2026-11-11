@@ -1,4 +1,4 @@
-// Loom client half — Overview hero: the whole graph as a depth-graded sphere.
+// Loom client half, Overview hero: the whole graph as a depth-graded sphere.
 //
 // The sphere is a projection, not a layout: every node keeps its payload order
 // and its kind colour, so the hero and the Graph tab describe the same graph.
@@ -127,7 +127,7 @@ function heroMetrics(input, options = {}) {
   const topFiles = Array.isArray(stats.topFiles) ? stats.topFiles : []
   const hotspots = topFiles.filter((entry) => (entry.count ?? entry.nodes ?? 0) >= HERO_HOTSPOT_NODES).length
   const largest = topFiles.length > 0 ? topFiles[0] : null
-  const largestName = largest === null ? '—' : String(largest.file || '').split(/[\\/]/).filter((part) => part !== '').pop() || '—'
+  const largestName = largest === null ? 'none' : String(largest.file || '').split(/[\\/]/).filter((part) => part !== '').pop() || 'none'
   const density = nodes === 0 ? 0 : edges / nodes
   return [
     { label: 'Density', value: density.toFixed(2), hint: 'edges per node' },
@@ -144,7 +144,7 @@ function heroMetrics(input, options = {}) {
     },
     {
       label: 'Freshness',
-      value: stats.updatedAt ? formatAgo(stats.updatedAt) : '—',
+      value: stats.updatedAt ? formatAgo(stats.updatedAt) : 'none',
       hint: 'last index',
     },
   ]

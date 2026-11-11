@@ -51,7 +51,7 @@ function TraceView({ store, state }) {
         ? h(StateBlock, {
           icon: 'route',
           title: 'Nothing traced yet',
-          hint: 'Two qualified names are enough — try a handler and the helper it ends in.',
+          hint: 'Two qualified names are enough. Try a handler and the helper it ends in.',
         })
         : paths.length === 0
           ? h(StateBlock, {
@@ -65,7 +65,7 @@ function TraceView({ store, state }) {
                 h('span', { className: 'dsh-loom-mono' }, String(step + 1).padStart(2, ' ')),
                 h(Badge, { tone: 'idle' }, node.label),
                 h('span', null, node.qname),
-                step > 0 && path.edges[step - 1] ? h('span', { className: 'dsh-loom-muted' }, ` —${path.edges[step - 1].type}→`) : null,
+                step > 0 && path.edges[step - 1] ? h('span', { className: 'dsh-loom-muted' }, ` ${path.edges[step - 1].type} →`) : null,
               )),
             )),
           ),
@@ -126,7 +126,7 @@ function SchemaView({ store, state }) {
                 h('table', { className: 'dsh-loom-table' },
                   h('thead', null, h('tr', null, result.columns.map((column) => h('th', { key: column }, column)))),
                   h('tbody', null, result.rows.map((row, index) => h('tr', { key: index },
-                    row.map((cell, column) => h('td', { key: column }, cell === null ? '—' : String(cell))),
+                    row.map((cell, column) => h('td', { key: column }, cell === null ? 'none' : String(cell))),
                   ))),
                 ),
               ),

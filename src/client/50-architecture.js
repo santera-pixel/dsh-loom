@@ -25,7 +25,7 @@ function ArchitectureView({ store, state }) {
   if (!architecture) {
     return h('div', { className: 'dsh-loom-body' },
       h(PageHead, { eyebrow: 'The shape', title: 'Architecture' }),
-      h(StateBlock, { icon: 'layers', title: 'No architecture yet', hint: 'Index a repository first — this view is computed from the stored graph.' }),
+      h(StateBlock, { icon: 'layers', title: 'No architecture yet', hint: 'Index a repository first, this view is computed from the stored graph.' }),
     )
   }
   const languages = architecture.languages || []

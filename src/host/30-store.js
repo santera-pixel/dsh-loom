@@ -94,7 +94,7 @@ function isValidProjectId(value) {
 }
 
 /** Keys `normalizeProjectEntry` owns; anything else is carried through as-is. */
-const KNOWN_PROJECT_KEYS = new Set(['id', 'name', 'root', 'createdAt', 'updatedAt', 'status', 'lastIndexedAt', 'durationMs', 'files', 'nodes', 'edges', 'languages', 'error', 'settings', 'skipped', 'extractorErrors'])
+const KNOWN_PROJECT_KEYS = new Set(['id', 'name', 'root', 'createdAt', 'updatedAt', 'status', 'lastIndexedAt', 'durationMs', 'files', 'nodes', 'edges', 'languages', 'error', 'settings', 'skipped', 'extractorErrors', 'warnings', 'truncated'])
 
 /** Normalise a persisted project entry (defensive: old/partial files load). */
 function normalizeProjectEntry(entry) {
@@ -115,6 +115,10 @@ function normalizeProjectEntry(entry) {
     languages: entry.languages && typeof entry.languages === 'object' ? entry.languages : {},
     error: typeof entry.error === 'string' ? entry.error : '',
     settings: entry.settings && typeof entry.settings === 'object' ? entry.settings : {},
+    skipped: Array.isArray(entry.skipped) ? entry.skipped.filter((item) => item !== null && typeof item === 'object') : [],
+    extractorErrors: Array.isArray(entry.extractorErrors) ? entry.extractorErrors.filter((item) => item !== null && typeof item === 'object') : [],
+    warnings: Array.isArray(entry.warnings) ? entry.warnings.filter((item) => typeof item === 'string') : [],
+    truncated: entry.truncated === true,
   }
   // Forward compatibility: a newer build may persist keys this one does not know.
   // Dropping them here would erase a newer build's data on the next save.

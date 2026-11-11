@@ -1,4 +1,4 @@
-// Loom client half — Overview: projects, index form, selected project health.
+// Loom client half, Overview: projects, index form, selected project health.
 
 /** One project tile. */
 function ProjectCard({ project, selected, onSelect, onDelete }) {
@@ -21,6 +21,9 @@ function ProjectCard({ project, selected, onSelect, onDelete }) {
       'div',
       { className: 'dsh-loom-card-head' },
       h('span', { className: 'dsh-loom-card-name', title: project.name }, project.name),
+      Array.isArray(project.warnings) && project.warnings.length > 0
+        ? h(Badge, { tone: 'warn', title: project.warnings.join('\n') }, `${project.warnings.length} note${project.warnings.length === 1 ? '' : 's'}`)
+        : null,
       h(Badge, { tone: statusTone }, project.status),
     ),
     h('div', { className: 'dsh-loom-card-root', title: project.root }, project.root),
@@ -271,7 +274,7 @@ function ProjectDetail({ state, store }) {
     },
     summary,
     run !== undefined && run !== null && run.phase !== 'done'
-      ? h('div', { className: 'dsh-loom-row' }, h(Spinner, { label: `${run.phase} — ${count(run.filesDone)}/${count(run.filesTotal)} files` }))
+      ? h('div', { className: 'dsh-loom-row' }, h(Spinner, { label: `${run.phase}, ${count(run.filesDone)}/${count(run.filesTotal)} files` }))
       : null,
     h(
       'div',
@@ -279,6 +282,27 @@ function ProjectDetail({ state, store }) {
       h(Button, { icon: 'refresh', onClick: () => store.reindexSelected() }, 'Re-index'),
       project.status === 'indexing' ? h(Button, { icon: 'stop', onClick: () => store.cancelIndex() }, 'Cancel run') : null,
     ),
+    Array.isArray(project.warnings) && project.warnings.length > 0
+      ? h(
+          'ul',
+          { className: 'dsh-loom-root-notes' },
+          project.warnings.map((note) => h('li', { key: note }, note)),
+        )
+      : null,
+    Array.isArray(project.skipped) && project.skipped.length > 0
+      ? h(
+          'details',
+          { className: 'dsh-loom-skipped' },
+          h('summary', null, `${count(project.skipped.length)} entr${project.skipped.length === 1 ? 'y' : 'ies'} left out of this index`),
+          h(
+            'ul',
+            { className: 'dsh-loom-root-notes' },
+            project.skipped.slice(0, 20).map((entry) =>
+              h('li', { key: `${entry.file}:${entry.reason}` }, h('code', null, entry.file), ` ${entry.reason}`),
+            ),
+          ),
+        )
+      : null,
     ),
     h(Split, {
       aside: h(Section, { title: 'Languages', meta: `${Object.keys(project.languages || {}).length}` },
@@ -345,7 +369,7 @@ function OverviewView({ store, state }) {
         ? h(StateBlock, {
           icon: 'loom',
           title: 'No repositories indexed yet',
-          hint: 'Loom reads a repository once and keeps a graph of its files, symbols and call edges — then hands that graph to your agent as tools.',
+          hint: 'Loom reads a repository once and keeps a graph of its files, symbols and call edges, then hands that graph to your agent as tools.',
           action: h(Button, { primary: true, icon: 'plus', onClick: () => setIndexing(true) }, 'Index your first repository'),
         })
         : h('div', { className: 'dsh-loom-cards' },

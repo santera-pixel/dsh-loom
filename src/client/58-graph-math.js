@@ -26,7 +26,7 @@ function graphRadius(node, zoom) {
  * 6,000 x 48 x 30 instead of 6,000² x 40, which is the difference between a
  * fraction of a second and a frozen tab. Gravity keeps the cloud centred, and
  * a small deterministic wobble in the ring seed stops the layout from
- * preserving the seed's symmetry — without it a 700-node slice stays a ring.
+ * preserving the seed's symmetry, without it a 700-node slice stays a ring.
  */
 function layoutGraph(nodes, edges) {
   const count = nodes.length
@@ -284,7 +284,7 @@ function graphNodeAtProjected(nodes, projected, point, width, height) {
 /**
  * Which labels to paint: one per screen cell, selected and hovered first.
  *
- * The alternative — labelling every node — turns a hub cluster into a smear of
+ * The alternative, labelling every node, turns a hub cluster into a smear of
  * overlapping names. `cell` is in CSS pixels and is deliberately larger than a
  * name's cap height so two labels never share a line box.
  */

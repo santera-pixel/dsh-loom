@@ -496,5 +496,10 @@ function publicProject(project) {
     languages: project.languages,
     lastIndexedAt: project.lastIndexedAt,
     error: project.error,
+    durationMs: project.durationMs,
+    truncated: project.truncated === true,
+    warnings: Array.isArray(project.warnings) ? project.warnings : [],
+    skipped: Array.isArray(project.skipped) ? project.skipped.slice(0, 50) : [],
+    extractorErrors: Array.isArray(project.extractorErrors) ? project.extractorErrors.slice(0, 20) : [],
   }
 }

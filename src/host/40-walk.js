@@ -5,6 +5,15 @@
 // It yields one entry per indexable file and never reads file contents, so the
 // expensive part can be cancelled between batches.
 
+/** How many symlink targets are resolved before the walker stops asking. */
+const LINK_READ_LIMIT = 200
+
+/** Is `target` the root itself or somewhere under it? */
+function isInsideRoot(root, target) {
+  const base = root.endsWith(sep) ? root : root + sep
+  return target === root || target.startsWith(base)
+}
+
 /** Extension → language id. Everything not listed is still indexed as a File. */
 const LANGUAGE_BY_EXTENSION = Object.freeze({
   '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascript',
@@ -153,6 +162,8 @@ async function walkRepository(options) {
   const directories = new Set()
   let totalBytes = 0
   let truncated = false
+  let truncatedAt = ''
+  let linkReads = 0
 
   const queue = [{ abs: root, rel: '', depth: 0 }]
   while (queue.length > 0) {
@@ -162,7 +173,11 @@ async function walkRepository(options) {
     try {
       entries = await readdir(current.abs, { withFileTypes: true })
     } catch (error) {
-      skipped.push({ file: current.rel === '' ? '.' : current.rel, reason: `unreadable: ${errorText(error)}` })
+      const code = error !== null && typeof error === 'object' ? error.code : ''
+      skipped.push({
+        file: current.rel === '' ? '.' : current.rel,
+        reason: code === 'ENOENT' ? 'vanished during the walk' : `unreadable: ${errorText(error)}`,
+      })
       continue
     }
     const names = entries
@@ -173,7 +188,24 @@ async function walkRepository(options) {
       const rel = current.rel === '' ? name : `${current.rel}/${name}`
       const abs = join(current.abs, name)
       if (entry.isSymbolicLink()) {
-        skipped.push({ file: rel, reason: 'symlink' })
+        // A junction or symlink is never followed, so a loop cannot hang the
+        // walk. Naming the target is what turns "skipped" into a diagnosis:
+        // "points back into ." is a loop, "-> ../shared" is a deliberate link.
+        let target = ''
+        if (linkReads < LINK_READ_LIMIT) {
+          linkReads += 1
+          target = await realpath(abs).catch(() => '')
+        }
+        if (target === '') {
+          skipped.push({ file: rel, reason: 'symlink: target could not be resolved' })
+          continue
+        }
+        const inside = isInsideRoot(root, target)
+        const shown = inside ? relative(root, target) || '.' : target
+        skipped.push({
+          file: rel,
+          reason: inside ? `symlink loop: points back into ${shown}` : `symlink: -> ${shown}`,
+        })
         continue
       }
       if (entry.isDirectory()) {
@@ -195,13 +227,18 @@ async function walkRepository(options) {
       if (settings.indexTests === false && looksLikeTest(rel)) continue
       if (files.length >= maxFiles) {
         truncated = true
+        truncatedAt = rel
         break
       }
       let info
       try {
         info = await stat(abs)
       } catch (error) {
-        skipped.push({ file: rel, reason: `unreadable: ${errorText(error)}` })
+        const code = error !== null && typeof error === 'object' ? error.code : ''
+        skipped.push({
+          file: rel,
+          reason: code === 'ENOENT' ? 'vanished during the walk' : `unreadable: ${errorText(error)}`,
+        })
         continue
       }
       if (info.size > maxBytes) {
@@ -216,7 +253,7 @@ async function walkRepository(options) {
   }
 
   files.sort((left, right) => left.rel.localeCompare(right.rel))
-  return { files, skipped, directories: [...directories].sort(), truncated, totalBytes, root }
+  return { files, skipped, directories: [...directories].sort(), truncated, truncatedAt, totalBytes, root }
 }
 
 /**

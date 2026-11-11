@@ -123,9 +123,26 @@ function buildRunWarnings(run) {
   const report = run.report
   if (report === undefined || report === null) return []
   const warnings = []
-  if (report.truncated === true) warnings.push(`stopped at the file cap after ${report.files} files; raise maxFiles to index the rest`)
+  if (report.truncated === true) {
+    const at = report.truncatedAt === undefined || report.truncatedAt === '' ? '' : ` (last file: ${report.truncatedAt})`
+    warnings.push(`stopped at the file cap after ${report.files} files${at}; raise maxFiles to index the rest`)
+  }
   if (report.overNodeCap === true) warnings.push(`node cap reached: ${report.droppedNodes} nodes and ${report.droppedEdges} edges were not stored; raise maxNodes`)
-  if (report.skipped > 0) warnings.push(`${report.skipped} file(s) skipped by the walker (binary, hidden, ignored or too large)`)
+  if (report.skippedUnreadable > 0) {
+    warnings.push(`${report.skippedUnreadable} folder(s) or file(s) could not be read and were skipped`)
+  }
+  if (report.skippedVanished > 0) {
+    warnings.push(`${report.skippedVanished} entr${report.skippedVanished === 1 ? 'y' : 'ies'} disappeared while the walk was running`)
+  }
+  if (report.skippedSymlinks > 0) {
+    warnings.push(`${report.skippedSymlinks} symlink(s) or junction(s) were not followed`)
+  }
+  if (report.skippedDepth > 0) {
+    warnings.push(`${report.skippedDepth} folder(s) sit deeper than the 32-level limit and were skipped`)
+  }
+  const explained = (report.skippedUnreadable ?? 0) + (report.skippedVanished ?? 0) + (report.skippedSymlinks ?? 0) + (report.skippedDepth ?? 0)
+  const unexplained = report.skipped - explained
+  if (unexplained > 0) warnings.push(`${unexplained} file(s) skipped by the walker (binary, hidden, ignored or too large)`)
   if (report.unresolvedImports > 0) warnings.push(`${report.unresolvedImports} import(s) did not resolve to a file`)
   if (report.extractorWarnings > 0) warnings.push(`${report.extractorWarnings} extractor warning(s): a construct was only partially parsed`)
   if (report.extractorErrors > 0) warnings.push(`${report.extractorErrors} extractor error(s); those files kept their File node only`)
@@ -224,6 +241,28 @@ async function executeIndex(store, project, run) {
   const finishedAt = nowMs()
   run.phase = 'done'
   run.finishedAt = finishedAt
+  const skipped = walked.skipped ?? []
+  const countReason = (prefix) => skipped.filter((entry) => String(entry.reason ?? '').startsWith(prefix)).length
+  run.report = {
+    files: walked.files.length,
+    skipped: skipped.length,
+    skippedUnreadable: countReason('unreadable'),
+    skippedVanished: countReason('vanished'),
+    skippedSymlinks: skipped.filter((entry) => String(entry.reason ?? '').startsWith('symlink')).length,
+    skippedDepth: skipped.filter((entry) => entry.reason === 'directory depth limit').length,
+    truncated: walked.truncated,
+    truncatedAt: walked.truncatedAt ?? '',
+    overNodeCap,
+    droppedNodes: capped.droppedNodes,
+    droppedEdges: capped.droppedEdges,
+    symbols: report.symbols,
+    unresolvedImports: report.unresolvedImports.length,
+    unresolvedCalls: report.unresolvedCalls.length,
+    extractorErrors: report.extractorErrors.length,
+    extractorWarnings: report.extractorWarnings.length,
+  }
+  // The run's warnings are persisted with the project, not just returned once:
+  // a cap hit or a skipped folder has to stay visible after the toast is gone.
   await store.patchProject(project.id, {
     status: 'idle',
     error: '',
@@ -236,20 +275,9 @@ async function executeIndex(store, project, run) {
     settings,
     skipped: (walked.skipped ?? []).slice(0, 200),
     extractorErrors: (report.extractorErrors ?? []).slice(0, 50),
+    warnings: buildRunWarnings(run),
+    truncated: walked.truncated === true,
   })
-  run.report = {
-    files: walked.files.length,
-    skipped: walked.skipped.length,
-    truncated: walked.truncated,
-    overNodeCap,
-    droppedNodes: capped.droppedNodes,
-    droppedEdges: capped.droppedEdges,
-    symbols: report.symbols,
-    unresolvedImports: report.unresolvedImports.length,
-    unresolvedCalls: report.unresolvedCalls.length,
-    extractorErrors: report.extractorErrors.length,
-    extractorWarnings: report.extractorWarnings.length,
-  }
   return run
 }
 

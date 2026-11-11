@@ -45,7 +45,7 @@ function AppHeader({ state, store, onPalette }) {
     version !== '' ? h(Badge, { tone: 'idle' }, `v${version}`) : null,
     h(ProjectSwitcher, { state, store }),
     project === null
-      ? h('span', { className: 'dsh-loom-identity-meta' }, 'No project loaded — index one in Overview.')
+      ? h('span', { className: 'dsh-loom-identity-meta' }, 'No project loaded. Index one in Overview.')
       : h('span', { className: 'dsh-loom-identity' },
           h('span', { className: 'dsh-loom-identity-name', title: project.root }, project.name),
           h('span', { className: 'dsh-loom-identity-meta mono' },

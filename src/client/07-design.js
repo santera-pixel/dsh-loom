@@ -7,6 +7,16 @@
 // Colours still come exclusively from the 14 harness theme tokens.
 
 const DESIGN_CSS = `
+/* Affordance, set once: every enabled control shows a pointer, every disabled
+   one says so. Individual components do not repeat this. */
+.dsh-loom-panel button:not(:disabled),
+.dsh-loom-panel [role="button"]:not([aria-disabled="true"]),
+.dsh-loom-panel summary,
+.dsh-loom-panel select,
+.dsh-loom-panel label[for] { cursor: pointer; }
+.dsh-loom-panel button:disabled,
+.dsh-loom-panel [aria-disabled="true"] { cursor: not-allowed; }
+
 .dsh-loom-panel{
   --loom-fs-display:19px; --loom-fs-title:14px; --loom-fs-body:13px; --loom-fs-small:12px; --loom-fs-micro:11px;
   --loom-space-1:4px; --loom-space-2:8px; --loom-space-3:12px; --loom-space-4:16px; --loom-space-5:24px; --loom-space-6:32px;

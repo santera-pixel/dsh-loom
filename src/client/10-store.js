@@ -1,4 +1,4 @@
-// Loom client half — store.
+// Loom client half, store.
 //
 // One plain observable object shared by every view: fetch status/projects from
 // the host, track the selected project and its graph, and poll while an index

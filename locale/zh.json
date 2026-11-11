@@ -146,15 +146,15 @@
     "emptyNoProjects": "还没有索引任何仓库",
     "emptyNoProjectsHint": "Loom 只读取仓库一次，保留文件、符号与调用边的图谱，然后把这张图作为工具交给你的智能体。",
     "emptySearch": "搜索图谱",
-    "emptySearchHint": "名称、签名与路径都已建索引——试试 “parse”、“Config” 或某个文件名。",
+    "emptySearchHint": "名称、签名与路径都已建索引，试试 “parse”、“Config” 或某个文件名。",
     "emptyNoMatches": "没有匹配",
     "emptyNoMatchesHint": "换一个更短的词、文件名，或像 “castAll” 这样的限定后缀。",
     "emptyNothingTraced": "还没有追踪",
-    "emptyNothingTracedHint": "两个限定名就够了——试试一个处理函数和它最终调用的辅助函数。",
+    "emptyNothingTracedHint": "两个限定名就够了，试试一个处理函数和它最终调用的辅助函数。",
     "emptyNoPath": "没有路径",
     "emptyNoPathHint": "试试方向 “both”、更大的深度，或模式 “any”。",
     "emptyNothingToDraw": "没有可绘制的内容",
-    "emptyNothingToDrawHint": "先索引一个项目，再加载切片——400 个节点适合第一眼，6,000 个也依然流畅。",
+    "emptyNothingToDrawHint": "先索引一个项目，再加载切片，400 个节点适合第一眼，6,000 个也依然流畅。",
     "emptyNoSource": "选择一个结果，读取它的函数体以及前后十行。",
     "graphHintFlat": "拖动平移 · 滚轮缩放 · 点击节点查看 · 3D 会对同一布局做轨道观察",
     "graphHintOrbit": "拖动旋转 · Shift 拖动平移 · 滚轮缩放 · 方向键倾斜 · Top 回到平面视图",
@@ -164,6 +164,6 @@
     "toggleTestsHint": "测试文件带有真实的调用边，保持开启会让追踪更完整。",
     "toggleWatch": "监视已索引的根目录，编辑后刷新图谱",
     "toggleWatchHint": "重新索引在后台运行；进度显示在“概览”里。",
-    "adrHint": "图谱知道谁调用谁。这个标签页记录的是这条边为何存在——它从不从代码里推断。"
+    "adrHint": "图谱知道谁调用谁。这个标签页记录的是这条边为何存在，它从不从代码里推断。"
   }
 }

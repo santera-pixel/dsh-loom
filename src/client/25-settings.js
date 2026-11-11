@@ -1,4 +1,4 @@
-// Loom client half — Settings: index scope, caps, and defaults.
+// Loom client half, Settings: index scope, caps, and defaults.
 
 /** Comma/newline separated list ⇄ array. */
 function splitList(text) {
@@ -69,7 +69,7 @@ function SettingsView({ store, state }) {
       h(StateBlock, {
         icon: 'settings',
         title: 'Settings unavailable',
-        hint: 'The store has not reported its settings yet — refresh once it finishes loading.',
+        hint: 'The store has not reported its settings yet. Refresh once it finishes loading.',
         action: h(Button, { icon: 'refresh', onClick: () => store.refresh() }, 'Refresh'),
       }),
     )
