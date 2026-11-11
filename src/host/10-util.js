@@ -49,13 +49,24 @@ function relOf(root, absolute) {
   return normalizeRel(relative(root, absolute))
 }
 
-/** Filesystem-safe slug (project ids, folder names). */
-function slugOf(text) {
+/**
+ * Filesystem-safe slug (project ids, folder names).
+ *
+ * A slug is also a directory name and the first half of a project id, so it has
+ * to start and end with a letter or digit: `.dotrepo` and `_team` are real
+ * folder names whose raw slug would begin with a dot or an underscore, and an
+ * id like `.dotrepo-1a2b3c4d` is rejected by PROJECT_ID_PATTERN. Stripping the
+ * edges instead of rejecting keeps those folders indexable under a readable id.
+ */
+function slugOf(text, maximum) {
+  const limit = clampInt(maximum, 1, 64, 64)
   const slug = String(text)
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[^a-z0-9]+$/, '')
+    .slice(0, limit)
+    .replace(/[^a-z0-9]+$/, '')
   return slug === '' ? 'project' : slug
 }
 

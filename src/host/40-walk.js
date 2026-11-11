@@ -218,3 +218,107 @@ async function walkRepository(options) {
   files.sort((left, right) => left.rel.localeCompare(right.rel))
   return { files, skipped, directories: [...directories].sort(), truncated, totalBytes, root }
 }
+
+/**
+ * Preview a folder before indexing it.
+ *
+ * The form needs to answer three questions before the user commits: is this a
+ * folder at all, what would Loom index from it, and what would it silently
+ * leave out. Walking everything to answer that would make the preview as slow
+ * as the index, so the walk stops after a time and file budget and says so.
+ */
+const INSPECT_BUDGET_MS = 1200
+const INSPECT_MAX_FILES = 30000
+
+async function inspectRoot(root, settings) {
+  const requested = String(root ?? '').trim()
+  const report = {
+    root: requested,
+    exists: false,
+    isDirectory: false,
+    indexable: false,
+    reason: '',
+    code: 'ok',
+    fileCount: 0,
+    directories: 0,
+    totalBytes: 0,
+    languages: [],
+    sample: [],
+    skipped: 0,
+    truncateReason: '',
+    warnings: [],
+  }
+  if (requested === '') {
+    report.reason = 'type the folder you want to index'
+    report.code = 'empty_root'
+    return report
+  }
+  if (isAbsolute(requested) === false) {
+    report.reason = `use a full path, for example C:\\work\\my-repo (got "${requested}")`
+    report.code = 'relative_root'
+    return report
+  }
+  const absolute = resolve(requested)
+  report.root = absolute
+  const info = await stat(absolute).catch(() => undefined)
+  if (info === undefined) {
+    report.reason = `that path does not exist: ${absolute}`
+    report.code = 'missing_root'
+    return report
+  }
+  report.exists = true
+  if (!info.isDirectory()) {
+    report.reason = `that path is a file, not a folder: ${absolute}`
+    report.code = 'not_a_directory'
+    return report
+  }
+  report.isDirectory = true
+
+  const signal = { cancelled: false }
+  const budgeted = { ...effectiveSettings({ ...DEFAULT_SETTINGS, ...(settings ?? {}) }), maxFiles: INSPECT_MAX_FILES }
+  const timer = setTimeout(() => {
+    signal.cancelled = true
+  }, INSPECT_BUDGET_MS)
+  let walked
+  try {
+    walked = await walkRepository({ root: absolute, settings: budgeted, signal })
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const languageTotals = new Map()
+  for (const file of walked.files) {
+    const current = languageTotals.get(file.language) ?? { language: file.language, label: languageLabel(file.language), files: 0, bytes: 0 }
+    current.files += 1
+    current.bytes += file.size
+    languageTotals.set(file.language, current)
+  }
+  report.fileCount = walked.files.length
+  report.directories = walked.directories.length
+  report.totalBytes = walked.totalBytes
+  report.languages = [...languageTotals.values()].sort((left, right) => right.files - left.files || left.label.localeCompare(right.label))
+  report.sample = walked.files.slice(0, 8).map((file) => file.rel)
+  report.skipped = walked.skipped.length
+
+  if (signal.cancelled === true) {
+    report.truncateReason = 'scan paused after 1.2 s'
+    report.warnings.push(`large folder: counted the first ${report.fileCount} files and stopped early, so the real count is higher`)
+  } else if (walked.truncated === true) {
+    report.truncateReason = 'file cap'
+    report.warnings.push(`more than ${INSPECT_MAX_FILES} files; indexing will stop at your maxFiles setting`)
+  }
+  if (report.fileCount === 0) {
+    report.warnings.push('no indexable files here: this looks like a build output, a data folder, or the wrong directory')
+    report.code = 'no_files'
+  }
+  const unreadable = walked.skipped.filter((entry) => entry.reason.startsWith('unreadable')).length
+  const symlinks = walked.skipped.filter((entry) => entry.reason === 'symlink').length
+  const tooLarge = walked.skipped.filter((entry) => entry.reason.startsWith('too large')).length
+  if (unreadable > 0) report.warnings.push(`${unreadable} folders or files could not be read and will be skipped`)
+  if (symlinks > 0) report.warnings.push(`${symlinks} symlink(s) will be skipped: Loom never follows them, so linked code is not indexed`)
+  if (tooLarge > 0) report.warnings.push(`${tooLarge} file(s) exceed the size cap and will be skipped`)
+
+  report.indexable = report.fileCount > 0
+  report.files = walked.files.length
+  return report
+}

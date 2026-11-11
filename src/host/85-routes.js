@@ -103,6 +103,39 @@ function crossSiteRefused(request) {
   }
 }
 
+/** Map a rejected index request to a stable code the panel can branch on. */
+function indexErrorCode(message) {
+  if (message.includes('needs an absolute repository root')) return 'empty_root'
+  if (message.includes('must be absolute')) return 'relative_root'
+  if (message.includes('does not exist')) return 'missing_root'
+  if (message.includes('not a directory')) return 'not_a_directory'
+  if (message.includes('store directory')) return 'store_guard'
+  if (message.includes('project id is not usable')) return 'invalid_project_id'
+  return 'index_failed'
+}
+
+/**
+ * Preview a typed root: what exists there, what Loom would index, and what it
+ * refuses. Read-only — the panel calls this while the user types, so it must
+ * answer for nonsense input too.
+ */
+async function describeRoot(store, root) {
+  const report = await inspectRoot(root, store.settings)
+  if (report.isDirectory !== true) return report
+  if (isInside(store.home, report.root)) {
+    report.indexable = false
+    report.code = 'store_guard'
+    report.reason = 'that is Loom’s own store folder, not a project'
+    return report
+  }
+  if (isInside(report.root, store.home)) {
+    report.indexable = false
+    report.code = 'store_guard'
+    report.reason = 'that folder contains Loom’s store; index the project folder itself'
+  }
+  return report
+}
+
 /** HTTP handler for everything under ROUTE_PREFIX. */
 function createLoomHandler(services) {
   const store = services.store
@@ -134,14 +167,27 @@ function createLoomHandler(services) {
         return
       }
 
+      if (method === 'POST' && suffix === '/projects/inspect') {
+        const body = await readBody(request)
+        sendJson(response, 200, await describeRoot(store, body === null || typeof body !== 'object' ? '' : body.root ?? body.path))
+        return
+      }
+
       if (method === 'POST' && suffix === '/projects/index') {
         const body = await readBody(request)
         const requestedId = body !== null && typeof body === 'object' && typeof body.projectId === 'string' ? body.projectId.trim() : ''
         if (requestedId !== '' && !isValidProjectId(requestedId)) {
-          sendError(response, 400, `invalid projectId: ${requestedId}`, 'invalid_project_id')
+          sendJson(response, 400, { error: `invalid projectId: ${requestedId}`, code: 'invalid_project_id', root: String(body?.root ?? '') })
           return
         }
-        const started = await startIndex(store, body)
+        let started
+        try {
+          started = await startIndex(store, body)
+        } catch (error) {
+          const message = errorText(error)
+          sendJson(response, 400, { error: message, code: indexErrorCode(message), root: String(body?.root ?? '') })
+          return
+        }
         forgetGraph(started.project.id)
         sendJson(response, 202, started)
         return

@@ -110,16 +110,29 @@ function createStore() {
       await guard(() => loadDetail(projectId))
     },
 
-    /** Index a directory and follow the run. */
-    async startIndex(input) {
-      const started = await guard(async () => {
-        const response = await api('/projects/index', {
+    /**
+     * Index a directory and follow the run.
+     *
+     * Returns { ok, projectId } or { ok: false, error, code } instead of
+     * swallowing the failure into global state, so a form can keep itself open
+     * and put the message next to the field that caused it.
+     */
+    async startIndex(input, options = {}) {
+      const inline = options.inline === true
+      set({ busy: true, error: inline ? state.error : null })
+      let started
+      try {
+        started = await api('/projects/index', {
           method: 'POST',
           body: { root: input.root, name: input.name || undefined },
         })
-        return response
-      }, { busy: true })
-      if (started === undefined) return
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const code = error !== null && error !== undefined && typeof error.code === 'string' ? error.code : null
+        set({ busy: false, loading: false, error: inline ? state.error : message })
+        return { ok: false, error: message, code }
+      }
+      set({ busy: false, loading: false })
       const projectId = started.project && started.project.id ? started.project.id : null
       if (projectId !== null) {
         set({ selectedId: projectId, tab: 'overview', notice: 'Indexing started.' })
@@ -127,6 +140,23 @@ function createStore() {
         schedulePoll(projectId)
       }
       await store.refresh({ keepError: false })
+      return { ok: true, projectId }
+    },
+
+    /** Preview a folder without indexing it (POST /projects/inspect). */
+    async inspectRoot(root) {
+      try {
+        return await api('/projects/inspect', { method: 'POST', body: { root } })
+      } catch (error) {
+        return {
+          root,
+          indexable: false,
+          code: 'inspect_failed',
+          reason: error instanceof Error ? error.message : String(error),
+          warnings: [],
+          languages: [],
+        }
+      }
     },
 
     /** Re-index the selected project with its stored root. */

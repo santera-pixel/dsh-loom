@@ -41,23 +41,130 @@ function ProjectCard({ project, selected, onSelect, onDelete }) {
   )
 }
 
-/** Root path + optional name, submitted to POST /projects/index. */
+/** What the folder check found, rendered under the root field. */
+function RootPreview({ report, checking }) {
+  if (checking === true) {
+    return h('div', { className: 'dsh-loom-muted' }, 'Checking the folder…')
+  }
+  if (report === null) return null
+  const languages = Array.isArray(report.languages) ? report.languages.slice(0, 4) : []
+  const warnings = Array.isArray(report.warnings) ? report.warnings : []
+  const ok = report.indexable === true
+  return h(
+    'div',
+    { className: cx('dsh-loom-root-preview', ok ? 'is-ok' : 'is-blocked') },
+    h(
+      'div',
+      { className: 'dsh-loom-root-summary' },
+      ok
+        ? [
+            h('b', { key: 'files' }, `${count(report.fileCount)} file${report.fileCount === 1 ? '' : 's'}`),
+            ' · ',
+            `${count(report.directories)} folders`,
+            ' · ',
+            bytes(report.totalBytes),
+          ]
+        : h('span', null, report.reason || 'This folder cannot be indexed.'),
+    ),
+    languages.length > 0
+      ? h(
+          'div',
+          { className: 'dsh-loom-row' },
+          languages.map((entry) =>
+            h(
+              'span',
+              { key: entry.language, className: 'dsh-loom-chip' },
+              `${entry.label} ${count(entry.files)}`,
+            ),
+          ),
+        )
+      : null,
+    warnings.length > 0
+      ? h(
+          'ul',
+          { className: 'dsh-loom-root-notes' },
+          warnings.map((note) => h('li', { key: note }, note)),
+        )
+      : null,
+    report.sample !== undefined && Array.isArray(report.sample) && report.sample.length > 0 && ok
+      ? h('div', { className: 'dsh-loom-mono dsh-loom-muted' }, report.sample.slice(0, 3).join('  '))
+      : null,
+  )
+}
+
+/** Root path + optional name, previewed before it is submitted. */
 function IndexForm({ store, state, onDone }) {
   const [root, setRoot] = React.useState('')
   const [name, setName] = React.useState('')
+  const [report, setReport] = React.useState(null)
+  const [checking, setChecking] = React.useState(false)
+  const [failure, setFailure] = React.useState(null)
   const busy = state.busy
+  const projects = state.status !== null && Array.isArray(state.status.projects) ? state.status.projects : []
+  const recentRoots = [...new Set(projects.map((project) => project.root).filter((value) => typeof value === 'string' && value !== ''))].slice(0, 4)
+
+  // The check is debounced so typing a path does not spawn a walk per keystroke.
+  React.useEffect(() => {
+    const trimmed = root.trim()
+    if (trimmed === '') {
+      setReport(null)
+      setChecking(false)
+      return undefined
+    }
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      setChecking(true)
+      const payload = await store.inspectRoot(trimmed)
+      if (cancelled) return
+      setReport(payload)
+      setChecking(false)
+    }, 280)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [root])
+
   const submit = async (event) => {
     event.preventDefault()
     const trimmed = root.trim()
-    if (trimmed === '') return
-    await store.startIndex({ root: trimmed, name: name.trim() })
-    setRoot('')
-    setName('')
-    if (onDone) onDone()
+    if (trimmed === '' || busy) return
+    setFailure(null)
+    const result = await store.startIndex({ root: trimmed, name: name.trim() }, { inline: true })
+    if (result !== undefined && result.ok === true) {
+      setRoot('')
+      setName('')
+      setReport(null)
+      if (onDone) onDone()
+      return
+    }
+    setFailure({ message: result?.error ?? 'indexing could not start', code: result?.code ?? null })
   }
+
+  const blocked = report !== null && report.indexable === false
   return h(
     'form',
     { className: 'dsh-loom-form is-column', onSubmit: submit },
+    recentRoots.length > 0
+      ? h(
+          'div',
+          { className: 'dsh-loom-row' },
+          h('span', { className: 'dsh-loom-label' }, 'Recent'),
+          recentRoots.map((value) =>
+            h(
+              'button',
+              {
+                key: value,
+                type: 'button',
+                className: 'dsh-loom-chip is-action',
+                title: value,
+                onClick: () => setRoot(value),
+              },
+              value.split(/[\\/]/).filter((part) => part !== '').pop() || value,
+            ),
+          ),
+        )
+      : null,
     h(
       'label',
       { className: 'dsh-loom-field' },
@@ -67,8 +174,11 @@ function IndexForm({ store, state, onDone }) {
         value: root,
         placeholder: 'D:\\work\\my-service',
         spellCheck: false,
+        'aria-invalid': failure !== null || blocked,
         onChange: (event) => setRoot(event.target.value),
       }),
+      h(RootPreview, { report, checking }),
+      failure !== null ? h('span', { className: 'dsh-loom-field-error', role: 'alert' }, failure.message) : null,
     ),
     h(
       'label',
@@ -85,7 +195,11 @@ function IndexForm({ store, state, onDone }) {
     h(
       'div',
       { className: 'dsh-loom-row' },
-      h(Button, { primary: true, icon: 'play', disabled: busy || root.trim() === '' }, busy ? 'Starting…' : 'Index repository'),
+      h(
+        Button,
+        { primary: true, icon: 'play', disabled: busy || root.trim() === '' || blocked },
+        busy ? 'Starting…' : 'Index repository',
+      ),
       h(Button, { icon: 'close', onClick: onDone }, 'Cancel'),
     ),
   )

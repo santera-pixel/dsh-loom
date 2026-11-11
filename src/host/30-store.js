@@ -65,10 +65,15 @@ function loomHome() {
   return join(base, LOOM_DIR_NAME)
 }
 
-/** Stable project id from its root path: readable slug + path hash. */
+/**
+ * Stable project id from its root path: readable slug + path hash.
+ *
+ * The whole id must fit PROJECT_ID_PATTERN (64 characters), so the readable
+ * part is capped at 55 to leave room for the 8-character hash and the dash.
+ */
 function projectIdFor(root) {
   const absolute = resolve(root)
-  return `${slugOf(basename(absolute))}-${hashHex(toPosix(absolute).toLowerCase(), 8)}`
+  return `${slugOf(basename(absolute), 55)}-${hashHex(toPosix(absolute).toLowerCase(), 8)}`
 }
 
 /**
@@ -261,7 +266,13 @@ class LoomStore {
   /** Insert or replace a project entry and persist. */
   async upsertProject(entry) {
     const normalized = normalizeProjectEntry(entry)
-    if (normalized === undefined) throw new Error('project entry needs an id')
+    if (normalized === undefined) {
+      const rawId = typeof entry?.id === 'string' ? entry.id : String(entry?.id ?? '')
+      throw new Error(
+        `project id is not usable as a folder name: "${rawId}" (root: ${entry?.root ?? 'unknown'}); ` +
+          'it must match /^[a-z0-9][a-z0-9._-]{0,63}$/',
+      )
+    }
     normalized.updatedAt = nowMs()
     this.registry.projects[normalized.id] = normalized
     await this.persist()
@@ -273,6 +284,7 @@ class LoomStore {
     const entry = this.registry.projects[projectId]
     if (entry === undefined) throw new Error(`unknown project: ${projectId}`)
     const next = normalizeProjectEntry({ ...entry, ...patch, id: projectId })
+    if (next === undefined) throw new Error(`project id is not usable as a folder name: "${projectId}"`)
     next.updatedAt = nowMs()
     this.registry.projects[projectId] = next
     await this.persist()

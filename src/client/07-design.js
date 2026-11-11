@@ -60,6 +60,17 @@ const DESIGN_CSS = `
    in a column container that basis is a height, which made the number fields
    220 px tall. */
 .dsh-loom-field .dsh-loom-input{flex:0 1 auto;width:100%;box-sizing:border-box}
+.dsh-loom-field-error{color:var(--dsw-alias-state-error-primary);font-size:var(--loom-fs-small);line-height:1.4}
+.dsh-loom-root-preview{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:10px 12px;
+  border-radius:var(--loom-radius);border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.dsh-loom-root-preview.is-ok{border-color:var(--dsw-alias-border-l2)}
+.dsh-loom-root-preview.is-blocked{border-color:var(--dsw-alias-state-warn-primary)}
+.dsh-loom-root-axis{display:flex;gap:6px;align-items:baseline}
+.dsh-loom-root-summary{font-size:var(--loom-fs-small);color:var(--dsw-alias-label-primary)}
+.dsh-loom-root-notes{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:2px;
+  font-size:var(--loom-fs-micro);color:var(--dsw-alias-label-secondary)}
+.dsh-loom-chip.is-action{cursor:pointer;font:inherit;font-size:var(--loom-fs-micro)}
+.dsh-loom-chip.is-action:hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
 .dsh-loom-graph-wrap{height:min(58vh,560px);min-height:320px}
 .dsh-loom-graph-canvas{height:100%;max-height:none}
 /* Motion: short, one purpose each, and only transform/opacity ever animate. */

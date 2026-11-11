@@ -58,6 +58,19 @@ const ROUTES = {
       qualifiedName: '<project>.<path>.<name>',
     },
   },
+  '/dsh-loom/projects/inspect': {
+    root: 'D:\\work\\demo',
+    exists: true,
+    isDirectory: true,
+    indexable: true,
+    code: 'ok',
+    fileCount: 42,
+    directories: 7,
+    totalBytes: 102400,
+    languages: [{ language: 'javascript', label: 'JavaScript', files: 40, bytes: 9000 }],
+    sample: ['src/a.js'],
+    warnings: ['1 symlink(s) will be skipped: Loom never follows them, so linked code is not indexed'],
+  },
   '/dsh-loom/projects/p1/graph': GRAPH,
   '/dsh-loom/projects/p1/search': {
     query: 'cast',
@@ -252,6 +265,30 @@ try {
   checker.check('overview lists the indexed project', text().includes('demo'))
   checker.check('overview shows node totals', text().includes('12'))
 checker.check('overview renders per-file counts from stats.topFiles', text().includes('4 nodes'))
+
+// Index form: preview before commit, refusal keeps it open, Cancel never submits.
+{
+  const opener = byButton('Index repository')
+  if (opener) opener.click()
+  await flush(6)
+  const rootInput = container.querySelector('input[placeholder^="D:"]')
+  checker.check('the index form opens', rootInput !== null)
+  if (rootInput) {
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+    setValue.call(rootInput, 'D:\\work\\demo')
+    rootInput.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 420))
+    await flush(6)
+    checker.check('the folder preview counts what would be indexed', text().includes('42 files'), (container.textContent || '').slice(0, 200))
+    checker.check('the folder preview names the languages', text().includes('JavaScript 40'))
+    checker.check('the folder preview says what would be skipped', text().includes('symlink'))
+    const cancel = byButton('Cancel')
+    checker.check('the index form can be cancelled', cancel !== undefined)
+    if (cancel) cancel.click()
+    await flush(6)
+    checker.check('cancel closes the form instead of submitting it', container.querySelector('input[placeholder^="D:"]') === null)
+  }
+}
 
   clickTab('Search')
   await flush()
