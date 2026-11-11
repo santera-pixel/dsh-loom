@@ -17,7 +17,7 @@ function SearchRow({ hit, selected, onSelect }) {
 
 function SourceReader({ projectId, reference }) {
   const { data, error, loading } = useAsync(() => fetchSnippet(projectId, reference, 10), [projectId, reference])
-  if (loading) return h(Spinner, { label: 'Reading source' })
+  if (loading) return h(Skeleton, { rows: 7 })
   if (error) return h('div', { className: 'dsh-loom-error' }, error.message)
   // The route answers { reference, node, file, startLine, endLine, text }; an
   // unresolved reference answers only { reference } (or a null snippet).
@@ -54,9 +54,10 @@ function SearchView({ store, state }) {
       h('input', { className: 'dsh-loom-input', value: text, placeholder: 'Search symbols, files, signatures…', onChange: (event) => setText(event.target.value) }),
       h(Button, { primary: true, onClick: run }, 'Search'),
     ),
-    loading ? h(Spinner, { label: 'Searching' }) : null,
+    loading ? h(Skeleton, { rows: 4 }) : null,
     error ? h('div', { className: 'dsh-loom-error' }, error.message) : null,
     h(Split, {
+      resizable: true,
       children: [
         h(Section, { title: 'Results', meta: submitted === '' ? 'nothing searched yet' : `${results.length} hit(s)` },
           submitted === '' ? h(StateBlock, {
@@ -95,7 +96,7 @@ function OutlineSection({ projectId }) {
     h('input', { className: 'dsh-loom-input', value: draft, placeholder: 'src/client/10-store.js', onChange: (event) => setDraft(event.target.value) }),
     h(Button, { onClick: () => setFile(draft.trim()) }, 'Outline'),
   ),
-  loading ? h(Spinner, { label: 'Loading outline' }) : null,
+  loading ? h(Skeleton, { rows: 4 }) : null,
   error ? h('div', { className: 'dsh-loom-error' }, error.message) : null,
   file === '' && symbols.length === 0
     ? h('div', { className: 'dsh-loom-muted' }, 'Paste a repository-relative path to read its symbols in source order.')

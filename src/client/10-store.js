@@ -239,6 +239,10 @@ function createStore() {
       try {
         const detail = await api(`/projects/${encodeURIComponent(projectId)}`)
         if (disposed) return
+        // The user switched away while this poll was in flight: the run still
+        // updates in the status list, but it must not replace the detail of the
+        // project they are actually looking at.
+        if (state.selectedId !== projectId) return
         set({ detail })
         const status = await api('/status')
         if (disposed) return

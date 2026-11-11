@@ -85,3 +85,7 @@ shoot('Graph 3D', 'tab=Graph&view=3d', 9000)
 
 // The index form with a real preview, so the "any folder indexes" state is visible.
 shoot('Overview Form', 'tab=Overview&form=1', 7000)
+
+// The shell: the project switcher menu, and the command palette over the panel.
+shoot('Projects', 'tab=Overview&switch=1', 7000)
+shoot('Palette', 'tab=Overview&palette=1', 7000)

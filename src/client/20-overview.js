@@ -240,6 +240,7 @@ function LanguageBars({ languages }) {
 function ProjectDetail({ state, store }) {
   const detail = state.detail
   if (detail === null || detail.project === undefined) {
+    if (state.selectedId !== null && state.selectedId !== undefined) return h(Skeleton, { rows: 5 })
     return h(StateBlock, {
       icon: 'graph',
       title: 'No project selected',

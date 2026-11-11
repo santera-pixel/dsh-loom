@@ -13,7 +13,8 @@ function ArchitectureView({ store, state }) {
   )
   if (loading) return h('div', { className: 'dsh-loom-body' },
     h(PageHead, { eyebrow: 'The shape', title: 'Architecture' }),
-    h(StateBlock, { icon: 'layers', title: 'Analysing the graph', hint: 'Grouping packages, ranks and strongly connected components.', action: h(Spinner, { label: 'Working' }) }),
+    h(Skeleton, { rows: 3 }),
+    h(Skeleton, { rows: 6 }),
   )
   if (error) return h('div', { className: 'dsh-loom-body' },
     h(PageHead, { eyebrow: 'The shape', title: 'Architecture' }),
@@ -52,6 +53,7 @@ function ArchitectureView({ store, state }) {
       ],
     }),
     h(Split, {
+      resizable: true,
       children: [
         h(Section, { title: 'Languages', meta: `${languages.length}` },
           languages.length === 0

@@ -144,13 +144,59 @@ function StatGrid({ stats }) {
 }
 
 /** Master/detail: content on the left, a sticky rail for the answer on the right. */
-function Split({ children, aside }) {
+function Split({ children, aside, resizable = false, storageKey = 'loom.rail.width' }) {
   // Views pass arrays; key them here so React sees a stable list either way.
   const keyed = (value) => (Array.isArray(value) ? value.map((child, index) => (child === null ? null : h(React.Fragment, { key: `slot-${index}` }, child))) : value)
+  const [width, setWidth] = React.useState(() => readSession(storageKey, 300))
+  const clamp = (value) => Math.max(220, Math.min(560, value))
+  React.useEffect(() => {
+    if (resizable) writeSession(storageKey, width)
+  }, [resizable, storageKey, width])
+  const onMouseDown = (event) => {
+    if (!resizable) return
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = width
+    const move = (moveEvent) => setWidth(clamp(startWidth + (startX - moveEvent.clientX)))
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+  const nudge = (delta) => setWidth((value) => clamp(value + delta))
   return h(
     'div',
-    { className: 'dsh-loom-split' },
+    {
+      className: cx('dsh-loom-split', resizable && 'is-resizable'),
+      style: resizable ? { gridTemplateColumns: `minmax(0,1fr) 10px ${width}px` } : undefined,
+    },
     h('div', { className: 'dsh-loom-stack' }, keyed(children)),
+    resizable
+      ? h(
+          'div',
+          {
+            className: 'dsh-loom-split-handle',
+            role: 'separator',
+            tabIndex: 0,
+            'aria-orientation': 'vertical',
+            'aria-label': 'Resize inspector',
+            'aria-valuenow': width,
+            onMouseDown,
+            onKeyDown: (event) => {
+              if (event.key === 'ArrowLeft') {
+                event.preventDefault()
+                nudge(-16)
+              } else if (event.key === 'ArrowRight') {
+                event.preventDefault()
+                nudge(16)
+              }
+            },
+          },
+          h('span', { className: 'dsh-loom-split-grip' }),
+        )
+      : null,
     h('aside', { className: 'dsh-loom-split-aside' }, keyed(aside)),
   )
 }

@@ -23,6 +23,20 @@ const PROJECT = {
   lastIndexedAt: NOW - 60_000,
 }
 
+
+const PROJECT2 = {
+  id: 'p2',
+  name: 'other',
+  root: '/other',
+  status: 'indexing',
+  nodes: 40,
+  edges: 60,
+  files: 5,
+  symbols: 30,
+  languages: { javascript: 5 },
+  lastIndexedAt: NOW - 120_000,
+}
+
 const GRAPH = {
   nodes: [
     { id: 'n1', label: 'Project', name: 'demo', qname: 'demo', file: '', line: 0 },
@@ -42,7 +56,7 @@ const ROUTES = {
   '/dsh-loom/status': {
     version: '0.1.0',
     home: '/tmp/loom-home',
-    projects: [PROJECT],
+    projects: [PROJECT, PROJECT2],
     settings: { excludes: ['node_modules'], maxFiles: 20000, maxNodes: 400000, maxFileSizeKb: 1024, includeHidden: false, indexTests: true, autoIndex: false },
     runs: [],
   },
@@ -71,8 +85,17 @@ const ROUTES = {
     sample: ['src/a.js'],
     warnings: ['1 symlink(s) will be skipped: Loom never follows them, so linked code is not indexed'],
   },
+  '/dsh-loom/projects/p2': {
+    __delay: 45,
+    project: PROJECT2,
+    run: { id: 'r2', phase: 'indexing', filesDone: 3, filesTotal: 9, symbols: 30, nodes: 40, edges: 60 },
+    stats: { nodes: 40, edges: 60, symbols: 30, files: 5, byLabel: { Function: 3, File: 2 }, byType: { CALLS: 4 }, topFiles: [{ file: 'src/x.js', count: 9 }] },
+    schema: { version: 1, labels: ['Function'], edgeTypes: ['CALLS'], properties: { node: ['name'], edge: ['type'] }, qualifiedName: '<project>.<path>.<name>' },
+  },
+  '/dsh-loom/projects/p2/graph': { __delay: 30, nodes: [], edges: [], truncated: false },
   '/dsh-loom/projects/p1/graph': GRAPH,
   '/dsh-loom/projects/p1/search': {
+    __delay: 45,
     query: 'cast',
     total: 1,
     results: [{ id: 'n3', label: 'Function', name: 'castAll', qname: 'demo.src.a.castAll', file: 'src/a.js', line: 12, score: 20, why: 'name exact' }],
@@ -134,11 +157,12 @@ globalThis.fetch = async (url, options) => {
     json: async () => value,
   })
   if (payload === undefined) return respond(404, { error: `no fake route ${key}`, code: 'not_found' })
+  if (typeof payload.__delay === 'number') await new Promise((resolve) => setTimeout(resolve, payload.__delay))
   if (typeof payload.__status === 'number') return respond(payload.__status, payload)
   return respond(200, payload)
 }
 
-const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { pretendToBeVisual: true })
+const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://127.0.0.1:0/' })
 const { window } = dom
 globalThis.window = window
 globalThis.document = window.document
@@ -470,6 +494,123 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
   await flush(8)
   checker.check('settings renders the excludes field', text().includes('node_modules'))
   checker.check('settings renders the max files field', text().includes('Max files'))
+
+  // ---- Shell: identity, switcher, palette, shortcuts, skeletons, rail ----
+  clickTab('Overview')
+  await flush(10)
+  const identityName = container.querySelector('.dsh-loom-identity-name')
+  checker.check('the header identifies the loaded project', identityName !== null && identityName.textContent === 'demo', identityName ? identityName.textContent : 'missing')
+  const identityMeta = container.querySelector('.dsh-loom-identity-meta')
+  checker.check('the header shows node, edge, and freshness meta', identityMeta !== null && /nodes/.test(identityMeta.textContent) && /edges/.test(identityMeta.textContent) && /indexed/.test(identityMeta.textContent), identityMeta ? identityMeta.textContent : 'missing')
+
+  const identityRoot = container.querySelector('.dsh-loom-identity-root')
+  checker.check('the header shows the project root', identityRoot !== null && identityRoot.textContent.includes('demo'), identityRoot ? identityRoot.textContent : 'missing')
+
+  const switcher = container.querySelector('.dsh-loom-switcher-button')
+  checker.check('the switcher shows the current project name', switcher !== null && switcher.textContent.includes('demo'), switcher ? switcher.textContent : 'missing')
+  if (switcher !== null) {
+    switcher.click()
+    await flush(4)
+    const options = Array.from(container.querySelectorAll('.dsh-loom-switcher-item'))
+    checker.check('the switcher lists every project', options.length === 2, String(options.length))
+    const other = options.find((item) => item.textContent.includes('other'))
+    checker.check('the switcher offers the other project', other !== undefined)
+    if (other !== undefined) {
+      other.click()
+      await flush(2)
+      checker.check('switching projects shows skeletons while the detail loads', container.querySelectorAll('.dsh-loom-skeleton-line').length > 0, String(container.querySelectorAll('.dsh-loom-skeleton-line').length))
+      await flush(12)
+      const switched = container.querySelector('.dsh-loom-identity-name')
+      checker.check('the switcher switches the selected project', CALLS.some((call) => call.key === '/dsh-loom/projects/p2') && switched !== null && switched.textContent === 'other', switched ? switched.textContent : 'missing')
+      const runbar = container.querySelector('.dsh-loom-runbar')
+      checker.check('an in-flight run shows progress in the header', runbar !== null && /Indexing/.test(runbar.getAttribute('aria-label') || ''), runbar ? runbar.getAttribute('aria-label') : 'missing')
+      const backButton = container.querySelector('.dsh-loom-switcher-button')
+      if (backButton !== null) {
+        backButton.click()
+        await flush(4)
+        const home = Array.from(container.querySelectorAll('.dsh-loom-switcher-item')).find((item) => item.textContent.includes('demo'))
+        if (home !== undefined) {
+          home.click()
+          await flush(12)
+        }
+        const restored = container.querySelector('.dsh-loom-identity-name')
+        checker.check('the switcher can switch back to the first project', restored !== null && restored.textContent === 'demo', (restored ? restored.textContent : 'missing') + ' menu=' + String(container.querySelectorAll('.dsh-loom-switcher-item').length))
+      }
+    }
+  }
+
+  const commands = byButton('Commands')
+  checker.check('the header offers the command palette', commands !== null)
+  if (commands !== null) {
+    commands.click()
+    await flush(6)
+    checker.check('the palette opens from the header', container.querySelector('.dsh-loom-palette') !== null)
+    const paletteInput = container.querySelector('.dsh-loom-palette-input')
+    checker.check('the palette focuses its input', paletteInput !== null && document.activeElement === paletteInput, document.activeElement ? String(document.activeElement.className) : 'none')
+    if (paletteInput !== null) {
+      typeInto(paletteInput, 'archit')
+      await flush(4)
+      const filtered = Array.from(container.querySelectorAll('.dsh-loom-palette-item'))
+      checker.check('the palette filters as you type', filtered.length >= 1 && filtered[0].textContent.includes('Architecture'), JSON.stringify(filtered.map((item) => item.textContent)))
+      paletteInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      paletteInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+      paletteInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await flush(10)
+      const chosen = container.querySelector('button[role="tab"][aria-selected="true"]')
+      checker.check('Enter runs the highlighted command', chosen !== null && chosen.textContent.includes('Architecture'), chosen ? chosen.textContent : 'none')
+      checker.check('the palette closes after a command runs', container.querySelector('.dsh-loom-palette') === null)
+    }
+  }
+
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))
+  await flush(6)
+  checker.check('Ctrl+K opens the palette', container.querySelector('.dsh-loom-palette') !== null)
+  const escapeInput = container.querySelector('.dsh-loom-palette-input')
+  if (escapeInput !== null) escapeInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await flush(6)
+  checker.check('Escape closes the palette', container.querySelector('.dsh-loom-palette') === null)
+  checker.check('Escape restores focus to the control that opened it', document.activeElement === commands, document.activeElement ? String(document.activeElement.className) : 'none')
+
+  document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: '4', bubbles: true }))
+  await flush(8)
+  let activeTab = container.querySelector('button[role="tab"][aria-selected="true"]')
+  checker.check('digit 4 switches to the fourth tab', activeTab !== null && activeTab.textContent.includes('Trace'), activeTab ? activeTab.textContent : 'none')
+  const guardInput = container.querySelector('.dsh-loom-field input')
+  if (guardInput !== null) {
+    guardInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: '2', bubbles: true }))
+    await flush(4)
+    activeTab = container.querySelector('button[role="tab"][aria-selected="true"]')
+    checker.check('typing a digit in a field does not switch tabs', activeTab !== null && activeTab.textContent.includes('Trace'), activeTab ? activeTab.textContent : 'none')
+  }
+
+  clickTab('Search')
+  await flush(10)
+  const handle = container.querySelector('.dsh-loom-split-handle')
+  checker.check('the inspect rail has a resize handle', handle !== null)
+  if (handle !== null) {
+    const startWidth = Number(handle.getAttribute('aria-valuenow'))
+    handle.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, clientX: 1000 }))
+    window.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: 940 }))
+    window.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }))
+    await flush(6)
+    const wide = Number(handle.getAttribute('aria-valuenow'))
+    checker.check('dragging the handle widens the rail', wide > startWidth, String(startWidth) + ' -> ' + String(wide))
+    checker.check('the rail width persists for the session', window.sessionStorage.getItem('loom.rail.width') === String(wide), window.sessionStorage.getItem('loom.rail.width'))
+    handle.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await flush(6)
+    const narrower = Number(handle.getAttribute('aria-valuenow'))
+    checker.check('ArrowLeft narrows the rail from the keyboard', narrower < wide, String(wide) + ' -> ' + String(narrower))
+  }
+
+  const lateSearchInput = container.querySelector('input[placeholder^="Search symbols"]')
+  if (lateSearchInput !== null) {
+    typeInto(lateSearchInput, 'cast')
+    const lateRunSearch = byButton('Search')
+    if (lateRunSearch !== null) lateRunSearch.click()
+    await flush(1)
+    checker.check('the results list shows skeletons while it loads', container.querySelectorAll('.dsh-loom-skeleton-line').length > 0, String(container.querySelectorAll('.dsh-loom-skeleton-line').length))
+    await flush(12)
+  }
 
   checker.check('no fetch went to an unrouted path', CALLS.every((call) => ROUTES[call.key] !== undefined), JSON.stringify(CALLS.filter((call) => ROUTES[call.key] === undefined)))
   checker.check('fetch stayed on the plugin prefix', CALLS.every((call) => call.key.startsWith('/dsh-loom/')), JSON.stringify(CALLS.map((call) => call.key)))

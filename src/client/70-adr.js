@@ -24,7 +24,7 @@ function AdrView({ store, state }) {
   }, [data])
   if (loading) return h('div', { className: 'dsh-loom-body' },
     h(PageHead, { eyebrow: 'Why it is this way', title: 'ADR' }),
-    h(StateBlock, { icon: 'book', title: 'Loading the record', hint: 'Reading adr.json beside the index.', action: h(Spinner, { label: 'Working' }) }),
+    h(Skeleton, { rows: 6 }),
   )
   if (error) return h('div', { className: 'dsh-loom-body' },
     h(PageHead, { eyebrow: 'Why it is this way', title: 'ADR' }),
@@ -55,6 +55,7 @@ function AdrView({ store, state }) {
     failure ? h('div', { className: 'dsh-loom-error' }, failure.message) : null,
     notice ? h('div', { className: 'dsh-loom-row' }, h(Icon, { name: 'check', size: 14 }), h('span', null, notice)) : null,
     h(Split, {
+      resizable: true,
       children: [
         h(Section, { title: 'Decision record', meta: 'every save appends a history entry' },
           ...ADR_FIELDS.map((field) => h('div', { key: field.key, className: 'dsh-loom-field' },

@@ -1,4 +1,4 @@
-// Loom client half — slot registration and lifecycle.
+// Loom client half â€” slot registration and lifecycle.
 //
 // The panel takes the harness main area and a sidebar entry; both are disposed
 // together with the injected stylesheet when the plugin unloads.
@@ -59,7 +59,7 @@ function apply(ctx) {
   const insertStyle = () => {
     const element = document.createElement('style')
     element.setAttribute('data-plugin', PANEL_ID)
-    element.textContent = BASE_CSS + VIEW_CSS + DESIGN_CSS
+    element.textContent = BASE_CSS + VIEW_CSS + DESIGN_CSS + SHELL_CSS
     document.head.appendChild(element)
     return () => {
       if (element.parentNode) element.parentNode.removeChild(element)

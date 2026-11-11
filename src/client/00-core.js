@@ -112,7 +112,7 @@ function Icon({ name = 'loom', size = 16, className }) {
 }
 
 /** Small text button. */
-function Button({ children, onClick, primary, danger, disabled, icon, title }) {
+function Button({ children, onClick, primary, danger, disabled, icon, title, ...rest }) {
   return h(
     'button',
     {
@@ -121,6 +121,7 @@ function Button({ children, onClick, primary, danger, disabled, icon, title }) {
       onClick,
       disabled: disabled === true,
       title,
+      ...rest,
     },
     icon ? h(Icon, { name: icon, size: 14 }) : null,
     h('span', null, children),

@@ -43,7 +43,7 @@ function TraceView({ store, state }) {
         h(Button, { primary: true, onClick: run }, 'Trace'),
       ),
     ),
-    loading ? h(Spinner, { label: 'Tracing' }) : null,
+    loading ? h(Skeleton, { rows: 5 }) : null,
     error ? h('div', { className: 'dsh-loom-error' }, error.message) : null,
     data && data.error ? h('div', { className: 'dsh-loom-error' }, data.error) : null,
     h(Section, { title: 'Paths', meta: request === undefined ? 'not traced yet' : `${paths.length} path(s)${data && data.truncated ? ' (truncated)' : ''}` },
@@ -105,6 +105,7 @@ function SchemaView({ store, state }) {
       actions: schema ? h(Badge, { tone: 'idle' }, `${schema.labels.length} labels · ${schema.edgeTypes.length} edge types`) : null,
     }),
     h(Split, {
+      resizable: true,
       children: [
         h(Section, { title: 'Read-only Cypher' },
           h('form', { className: 'dsh-loom-form', onSubmit: run },

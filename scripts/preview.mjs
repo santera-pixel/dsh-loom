@@ -217,6 +217,22 @@ const mountScript = `// Render the real panel against the captured payloads, the
         fill('input[placeholder^="D:"]', window.__LOOM_PAYLOAD__.root)
         await wait(900)
       }
+      if (new URLSearchParams(location.search).get('switch') === '1') {
+        const switcher = document.querySelector('.dsh-loom-switcher-button')
+        if (switcher !== null) switcher.click()
+        await wait(400)
+      }
+      if (new URLSearchParams(location.search).get('palette') === '1') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))
+        await wait(500)
+        const input = document.querySelector('.dsh-loom-palette-input')
+        if (input !== null) {
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+          setter.call(input, 'arch')
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        await wait(500)
+      }
       await wait(200)
     }
     document.documentElement.setAttribute('data-shot-ready', '1')
