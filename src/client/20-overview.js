@@ -197,7 +197,7 @@ function IndexForm({ store, state, onDone }) {
       { className: 'dsh-loom-row' },
       h(
         Button,
-        { primary: true, icon: 'play', disabled: busy || root.trim() === '' || blocked },
+        { primary: true, icon: 'play', onClick: submit, disabled: busy || root.trim() === '' || blocked },
         busy ? 'Starting…' : 'Index repository',
       ),
       h(Button, { icon: 'close', onClick: onDone }, 'Cancel'),

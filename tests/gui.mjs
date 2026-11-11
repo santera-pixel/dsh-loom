@@ -134,6 +134,7 @@ globalThis.fetch = async (url, options) => {
     json: async () => value,
   })
   if (payload === undefined) return respond(404, { error: `no fake route ${key}`, code: 'not_found' })
+  if (typeof payload.__status === 'number') return respond(payload.__status, payload)
   return respond(200, payload)
 }
 
@@ -287,6 +288,39 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
     if (cancel) cancel.click()
     await flush(6)
     checker.check('cancel closes the form instead of submitting it', container.querySelector('input[placeholder^="D:"]') === null)
+  }
+
+  // A refusal from the host must leave the form open with the reason inline,
+  // instead of closing as if the index had started.
+  const reopen = byButton('Index repository')
+  if (reopen) reopen.click()
+  await flush(6)
+  const failingInput = container.querySelector('input[placeholder^="D:"]')
+  checker.check('the index form reopens after a cancel', failingInput !== null)
+  if (failingInput) {
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+    setValue.call(failingInput, 'D:\\work\\missing')
+    failingInput.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 420))
+    await flush(6)
+    // No success route exists for this path; the failure test installs one and
+    // puts back a benign success payload so the "no unrouted fetch" invariant
+    // still describes the fake host truthfully.
+    const originalIndexRoute = ROUTES['/dsh-loom/projects/index'] ?? { project: { id: 'demo', root: 'D:\\work\\demo', name: 'demo' } }
+    ROUTES['/dsh-loom/projects/index'] = {
+      __status: 400,
+      error: 'path does not exist: D:\\work\\missing; check the folder name, or pick one with the folder preview',
+      code: 'missing_root',
+      root: 'D:\\work\\missing',
+    }
+    const submit = byButton('Index repository')
+    checker.check('the open form offers its submit button', submit !== undefined)
+    if (submit) submit.click()
+    await flush(10)
+    checker.check('a refused index keeps the form open', container.querySelector('input[placeholder^="D:"]') !== null)
+    checker.check('a refused index explains itself inline', text().includes('check the folder name'), (container.textContent || '').slice(0, 260))
+    checker.check('the field is marked invalid', container.querySelector('.dsh-loom-field-error') !== null)
+    ROUTES['/dsh-loom/projects/index'] = originalIndexRoute
   }
 }
 

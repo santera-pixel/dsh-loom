@@ -16,14 +16,26 @@ const EXTRACT_CONCURRENCY = 8
 /** Start (or restart) indexing a project. Returns once the run has started. */
 async function startIndex(store, request) {
   const requested = String(request?.root ?? request?.path ?? '').trim()
-  if (requested === '') throw new Error('index_repository needs an absolute repository root')
-  if (isAbsolute(requested) === false) throw new Error(`repository root must be absolute: ${requested}`)
+  if (requested === '') {
+    throw new Error('index_repository needs a repository root; pass the full path, for example C:\\work\\my-repo')
+  }
+  if (isAbsolute(requested) === false) {
+    throw new Error(`repository root must be an absolute path, not "${requested}"; use the full path, for example C:\\work\\${basename(requested) || 'my-repo'}`)
+  }
   const root = resolve(requested)
   const info = await stat(root).catch(() => undefined)
-  if (info === undefined) throw new Error(`path does not exist: ${root}`)
-  if (!info.isDirectory()) throw new Error(`path is not a directory: ${root}`)
-  if (isInside(store.home, root)) throw new Error('refusing to index Loom’s own store directory')
-  if (isInside(root, store.home)) throw new Error('refusing to index a parent of Loom’s own store directory')
+  if (info === undefined) {
+    throw new Error(`path does not exist: ${root}; check the folder name, or pick one with the folder preview`)
+  }
+  if (!info.isDirectory()) {
+    throw new Error(`path is not a directory: ${root}; index the project folder itself, not a file inside it`)
+  }
+  if (isInside(store.home, root)) {
+    throw new Error(`refusing to index Loom’s own store directory (${root}); index a project folder instead`)
+  }
+  if (isInside(root, store.home)) {
+    throw new Error(`refusing to index a folder that contains Loom’s store: ${root}; index the project folder itself`)
+  }
 
   const projectId = typeof request?.projectId === 'string' && request.projectId !== ''
     ? request.projectId

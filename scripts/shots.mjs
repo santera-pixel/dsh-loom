@@ -50,8 +50,9 @@ if (chrome === undefined) {
 const page = pathToFileURL(join(previewDir, 'index.html')).href
 mkdirSync(mediaDir, { recursive: true })
 
-for (const tab of TABS) {
-  const out = join(mediaDir, `${tab.toLowerCase()}.png`)
+function shoot(label, query, budgetMs) {
+  const name = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  const out = join(mediaDir, `${name}.png`)
   rmSync(out, { force: true })
   const args = [
     '--headless',
@@ -62,44 +63,25 @@ for (const tab of TABS) {
     '--disable-extensions',
     '--force-device-scale-factor=2',
     '--window-size=1400,880',
-    '--virtual-time-budget=6000',
+    `--virtual-time-budget=${budgetMs}`,
     `--screenshot=${out}`,
-    `${page}?tab=${tab}`,
+    `${page}?${query}`,
   ]
   if (chrome.endsWith('chrome-headless-shell.exe')) args.shift()
   try {
     execFileSync(chrome, args, { stdio: 'pipe', timeout: 90_000 })
   } catch (error) {
-    console.error(`shot failed for ${tab}: ${String(error.stderr ?? error.message).slice(0, 400)}`)
-    continue
+    console.error(`shot failed for ${label}: ${String(error.stderr ?? error.message).slice(0, 400)}`)
+    return
   }
   const size = existsSync(out) ? statSync(out).size : 0
-  console.log(`${tab.padEnd(14)} ${out} ${(size / 1024).toFixed(1)} KB`)
+  console.log(`${label.padEnd(14)} ${out} ${(size / 1024).toFixed(1)} KB`)
 }
 
-// One extra frame: the same graph through the 2.5D camera.
-{
-  const out = join(mediaDir, 'graph-3d.png')
-  rmSync(out, { force: true })
-  const args = [
-    '--headless',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-    '--force-device-scale-factor=2',
-    '--window-size=1400,880',
-    '--virtual-time-budget=9000',
-    `--screenshot=${out}`,
-    `${page}?tab=Graph&view=3d`,
-  ]
-  if (chrome.endsWith('chrome-headless-shell.exe')) args.shift()
-  try {
-    execFileSync(chrome, args, { stdio: 'pipe', timeout: 90_000 })
-  } catch (error) {
-    console.error(`shot failed for Graph-3D: ${String(error.stderr ?? error.message).slice(0, 400)}`)
-  }
-  const size = existsSync(out) ? statSync(out).size : 0
-  console.log(`${'Graph 3D'.padEnd(14)} ${out} ${(size / 1024).toFixed(1)} KB`)
-}
+for (const tab of TABS) shoot(tab, `tab=${tab}`, 6000)
+
+// The same graph through the 2.5D camera.
+shoot('Graph 3D', 'tab=Graph&view=3d', 9000)
+
+// The index form with a real preview, so the "any folder indexes" state is visible.
+shoot('Overview Form', 'tab=Overview&form=1', 7000)

@@ -105,11 +105,11 @@ function crossSiteRefused(request) {
 
 /** Map a rejected index request to a stable code the panel can branch on. */
 function indexErrorCode(message) {
-  if (message.includes('needs an absolute repository root')) return 'empty_root'
-  if (message.includes('must be absolute')) return 'relative_root'
+  if (message.includes('needs a repository root')) return 'empty_root'
+  if (message.includes('must be an absolute path')) return 'relative_root'
   if (message.includes('does not exist')) return 'missing_root'
   if (message.includes('not a directory')) return 'not_a_directory'
-  if (message.includes('store directory')) return 'store_guard'
+  if (message.includes('store directory') || message.includes('Loom’s store')) return 'store_guard'
   if (message.includes('project id is not usable')) return 'invalid_project_id'
   return 'index_failed'
 }
@@ -124,12 +124,14 @@ async function describeRoot(store, root) {
   if (report.isDirectory !== true) return report
   if (isInside(store.home, report.root)) {
     report.indexable = false
+    report.storeGuard = true
     report.code = 'store_guard'
     report.reason = 'that is Loom’s own store folder, not a project'
     return report
   }
   if (isInside(report.root, store.home)) {
     report.indexable = false
+    report.storeGuard = true
     report.code = 'store_guard'
     report.reason = 'that folder contains Loom’s store; index the project folder itself'
   }
@@ -167,9 +169,13 @@ function createLoomHandler(services) {
         return
       }
 
-      if (method === 'POST' && suffix === '/projects/inspect') {
-        const body = await readBody(request)
-        sendJson(response, 200, await describeRoot(store, body === null || typeof body !== 'object' ? '' : body.root ?? body.path))
+      // Read-only preview, so GET is the natural verb; POST stays for callers
+      // that already send a body.
+      if ((method === 'GET' || method === 'POST') && suffix === '/projects/inspect') {
+        const fromQuery = url.searchParams.get('root') ?? url.searchParams.get('path') ?? ''
+        const body = method === 'POST' ? await readBody(request) : null
+        const requested = method === 'POST' && body !== null && typeof body === 'object' ? body.root ?? body.path ?? '' : fromQuery
+        sendJson(response, 200, await describeRoot(store, requested))
         return
       }
 

@@ -33,6 +33,8 @@ host.apply(fake.ctx)
 const route = fake.route()
 const post = (url, body) => callRoute(route.handler, { method: 'POST', url, body })
 const get = (url) => callRoute(route.handler, { method: 'GET', url })
+// The preview is read-only, so the suite exercises the GET surface.
+const inspectRoot = (root) => get(`/dsh-loom/projects/inspect?root=${encodeURIComponent(root)}`)
 
 try {
   await get('/dsh-loom/health')
@@ -47,7 +49,7 @@ try {
   ]
   for (const entry of NAMES) {
     const root = await makeRepo(entry.name)
-    const inspect = await post('/dsh-loom/projects/inspect', { root })
+    const inspect = await inspectRoot(root)
     checker.check(`${entry.why}: the preview finds files`, inspect.json.indexable === true && inspect.json.fileCount >= 1, JSON.stringify(inspect.json.code))
     const accepted = await post('/dsh-loom/projects/index', { root })
     checker.equal(`${entry.why}: indexing is accepted`, accepted.status, 202)
@@ -75,17 +77,23 @@ try {
     { label: 'Loom’s own store parent', root: join(home, 'dsh-loom'), code: 'store_guard' },
   ]
   for (const entry of cases) {
-    const inspect = await post('/dsh-loom/projects/inspect', { root: entry.root })
+    const inspect = await inspectRoot(entry.root)
     checker.equal(`${entry.label}: the preview explains the refusal`, inspect.json.code, entry.code)
+    if (entry.code === 'store_guard') checker.equal(`${entry.label}: storeGuard is explicit`, inspect.json.storeGuard, true)
     checker.check(`${entry.label}: the refusal is not indexable`, inspect.json.indexable === false)
     checker.check(`${entry.label}: the refusal carries a readable reason`, typeof inspect.json.reason === 'string' && inspect.json.reason.length > 8)
     const rejected = await post('/dsh-loom/projects/index', { root: entry.root })
     checker.equal(`${entry.label}: indexing is refused with the same code`, rejected.json.code, entry.code)
     checker.equal(`${entry.label}: refusal is a 400`, rejected.status, 400)
+    checker.check(
+      `${entry.label}: the refusal names the path, the reason and the fix`,
+      rejected.json.error.includes(entry.root) && /use the full path|check the folder name|index a project folder|index the project folder|pick the project folder/i.test(rejected.json.error),
+      String(rejected.json.error),
+    )
   }
 
   const emptyRoot = await mkdtemp(join(base, 'empty-'))
-  const empty = await post('/dsh-loom/projects/inspect', { root: emptyRoot })
+  const empty = await inspectRoot(emptyRoot)
   checker.equal('an empty folder reports no_files', empty.json.code, 'no_files')
   checker.check('an empty folder explains what it probably is', empty.json.warnings.join(' ').includes('build output'))
   checker.equal('an empty folder cannot be submitted', empty.json.indexable, false)
@@ -93,7 +101,9 @@ try {
   const languages = empty.json.languages
   checker.check('the preview always returns a language list', Array.isArray(languages))
 
-  const rich = await post('/dsh-loom/projects/inspect', { root: stableRoot })
+  const projectsBeforeInspect = (await get('/dsh-loom/status')).json.projects.length
+  const rich = await inspectRoot(stableRoot)
+  checker.equal('the inspect endpoint creates and changes nothing', (await get('/dsh-loom/status')).json.projects.length, projectsBeforeInspect)
   checker.check('the preview names the language it found', rich.json.languages.some((entry) => entry.language === 'javascript'))
   checker.check('the preview samples the files it would index', Array.isArray(rich.json.sample) && rich.json.sample.length > 0, JSON.stringify(rich.json.sample))
   checker.check('the preview reports bytes and folders', rich.json.totalBytes > 0 && rich.json.directories >= 0)

@@ -143,10 +143,10 @@ function createStore() {
       return { ok: true, projectId }
     },
 
-    /** Preview a folder without indexing it (POST /projects/inspect). */
+    /** Preview a folder without indexing it (GET /projects/inspect?root=…). */
     async inspectRoot(root) {
       try {
-        return await api('/projects/inspect', { method: 'POST', body: { root } })
+        return await api(`/projects/inspect?root=${encodeURIComponent(root)}`)
       } catch (error) {
         return {
           root,

@@ -236,6 +236,7 @@ async function inspectRoot(root, settings) {
     root: requested,
     exists: false,
     isDirectory: false,
+    storeGuard: false,
     indexable: false,
     reason: '',
     code: 'ok',
@@ -315,8 +316,18 @@ async function inspectRoot(root, settings) {
   const symlinks = walked.skipped.filter((entry) => entry.reason === 'symlink').length
   const tooLarge = walked.skipped.filter((entry) => entry.reason.startsWith('too large')).length
   if (unreadable > 0) report.warnings.push(`${unreadable} folders or files could not be read and will be skipped`)
-  if (symlinks > 0) report.warnings.push(`${symlinks} symlink(s) will be skipped: Loom never follows them, so linked code is not indexed`)
-  if (tooLarge > 0) report.warnings.push(`${tooLarge} file(s) exceed the size cap and will be skipped`)
+  if (symlinks > 0) {
+    report.warnings.push(
+      symlinks === 1
+        ? '1 symlink will be skipped: Loom never follows them, so linked code is not indexed'
+        : `${symlinks} symlinks will be skipped: Loom never follows them, so linked code is not indexed`,
+    )
+  }
+  if (tooLarge > 0) {
+    report.warnings.push(
+      tooLarge === 1 ? '1 file exceeds the size cap and will be skipped' : `${tooLarge} files exceed the size cap and will be skipped`,
+    )
+  }
 
   report.indexable = report.fileCount > 0
   report.files = walked.files.length

@@ -48,6 +48,9 @@ console.log(`indexed ${repo} -> ${done.project.files} files, ${done.project.node
 
 const PAYLOAD = {}
 PAYLOAD['/dsh-loom/status'] = await get('/dsh-loom/status')
+PAYLOAD['/dsh-loom/projects/inspect'] = await get(
+  `/dsh-loom/projects/inspect?root=${encodeURIComponent(repo)}`,
+)
 PAYLOAD[`/dsh-loom/projects/${projectId}`] = await get(`/dsh-loom/projects/${projectId}`)
 PAYLOAD[`/dsh-loom/projects/${projectId}/graph`] = await get(`/dsh-loom/projects/${projectId}/graph?limit=700`)
 PAYLOAD[`/dsh-loom/projects/${projectId}/architecture`] = await get(`/dsh-loom/projects/${projectId}/architecture`)
@@ -207,7 +210,14 @@ const mountScript = `// Render the real panel against the captured payloads, the
       if (PREP[tab] !== undefined) await PREP[tab]()
       await wait(900)
     } else {
-      await wait(500)
+      await wait(300)
+      if (new URLSearchParams(location.search).get('form') === '1') {
+        clickButton('Index repository')
+        await wait(300)
+        fill('input[placeholder^="D:"]', window.__LOOM_PAYLOAD__.root)
+        await wait(900)
+      }
+      await wait(200)
     }
     document.documentElement.setAttribute('data-shot-ready', '1')
   })()
@@ -215,7 +225,11 @@ const mountScript = `// Render the real panel against the captured payloads, the
 `
 
 mkdirSync(outDir, { recursive: true })
-writeFileSync(join(outDir, 'payload.js'), `window.__LOOM_PAYLOAD__ = ${JSON.stringify({ projectId, searchTerm, outlineFile, traceFrom, traceTo, routes: PAYLOAD })}\n`, 'utf8')
+writeFileSync(
+  join(outDir, 'payload.js'),
+  `window.__LOOM_PAYLOAD__ = ${JSON.stringify({ projectId, root: repo, searchTerm, outlineFile, traceFrom, traceTo, routes: PAYLOAD })}\n`,
+  'utf8',
+)
 copyFileSync('lib/client.js', join(outDir, 'client.js'))
 
 // React ships CommonJS; give the page a five-line loader instead of a bundler.
