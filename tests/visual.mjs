@@ -237,6 +237,143 @@ check('the graph adds no runtime dependency', dependencies.length === 0, depende
 const clientRequires = Array.from(clientSource.matchAll(/require\('([^']+)'\)/g)).map((match) => match[1])
 check('the client only requires react', clientRequires.every((name) => name === 'react'), Array.from(new Set(clientRequires)).join(', '))
 
+
+// ------------------------------------------------------------------ hero ---
+
+const heroSource = read('src/client/22-hero.js')
+const hero = new Function(`${heroSource}
+return { heroSpherePoints, heroProject, heroRingPoints, heroSatellites, heroMetrics, heroKinds }
+`)()
+
+const heroNodes = []
+for (let index = 0; index < 600; index += 1) {
+  heroNodes.push({
+    id: `h${index}`,
+    label: index % 5 === 0 ? 'File' : 'Function',
+    file: `src/f${index % 12}.js`,
+  })
+}
+const heroPoints = hero.heroSpherePoints(heroNodes)
+check('the sphere places every node exactly once', heroPoints.size === heroNodes.length, `${heroPoints.size} points`)
+const unitError = Math.max(
+  ...Array.from(heroPoints.values()).map((point) => Math.abs(Math.hypot(point.x, point.y, point.z) - 1)),
+)
+check('every sphere point sits on the unit sphere', unitError < 1e-9, `max error ${unitError.toExponential(2)}`)
+const heroPointsAgain = hero.heroSpherePoints(heroNodes)
+check(
+  'the sphere is deterministic for the same payload',
+  Array.from(heroPoints.values()).every((point, index) => {
+    const other = Array.from(heroPointsAgain.values())[index]
+    return point.x === other.x && point.y === other.y && point.z === other.z
+  }),
+)
+
+const heroView = { yaw: 0, pitch: 0, radius: 100, cx: 200, cy: 150, distance: 3.6 }
+const heroProjected = hero.heroProject(new Map([['a', { x: 1, y: 0, z: 0 }], ['b', { x: 0, y: 0, z: 1 }]]), heroView)
+check(
+  'the projection maps the sphere onto the stage',
+  Math.abs(heroProjected.get('a').x - 300) < 1e-9 && Math.abs(heroProjected.get('a').y - 150) < 1e-9,
+  JSON.stringify(heroProjected.get('a')),
+)
+check(
+  'depth scales the near side up and the far side down',
+  heroProjected.get('b').scale > 1 && heroProjected.get('b').z > 0,
+  `scale ${heroProjected.get('b').scale.toFixed(3)}`,
+)
+
+const heroStats = {
+  updatedAt: '2026-11-07T18:00:00.000Z',
+  topFiles: [
+    { file: 'src/client/60-graph.js', count: 120 },
+    { file: 'src/host/40-walk.js', count: 64 },
+    { file: 'src/client/22-hero.js', count: 41 },
+    { file: 'tests/gui.mjs', count: 33 },
+    { file: 'lib/index.js', count: 21 },
+    { file: 'docs/CONTRACTS.md', count: 9 },
+  ],
+}
+const heroGraph = {
+  nodes: [
+    { id: 'n1', label: 'Function', file: 'src/client/60-graph.js' },
+    { id: 'n2', label: 'Function', file: 'src/host/40-walk.js' },
+    { id: 'n3', label: 'File', file: 'src/client/22-hero.js' },
+  ],
+  edges: [{ from: 'n1', to: 'n2' }, { from: 'n2', to: 'n3' }],
+}
+const heroProject = { languages: { javascript: 68, markdown: 6, json: 3 } }
+const satellites = hero.heroSatellites({ graph: heroGraph, stats: heroStats })
+check('satellites are capped at five', satellites.length === 5, String(satellites.length))
+check(
+  'satellites follow the heaviest files in payload order',
+  satellites.map((entry) => entry.file).join('|') === heroStats.topFiles.slice(0, 5).map((entry) => entry.file).join('|'),
+  satellites.map((entry) => entry.file).join('|'),
+)
+check(
+  'satellite labels are file basenames with their real node counts',
+  satellites[0].label === '60-graph.js' && satellites[0].detail === '120 nodes',
+  `${satellites[0].label} / ${satellites[0].detail}`,
+)
+check(
+  'a satellite points at the node that names its file',
+  satellites[0].targetId === 'n1' && satellites[1].targetId === 'n2' && satellites[2].targetId === 'n3',
+  satellites.map((entry) => String(entry.targetId)).join(','),
+)
+check(
+  'satellites spread around the sphere and alternate sides',
+  satellites.every((entry) => entry.angle >= -1.25 && entry.angle <= 1.25) &&
+    satellites.map((entry) => entry.side).join(',') === '1,-1,1,-1,1',
+  satellites.map((entry) => entry.side).join(','),
+)
+
+const metrics = hero.heroMetrics(
+  { graph: heroGraph, stats: heroStats, project: heroProject },
+  { formatAgo: () => 'just now' },
+)
+const metricValue = (label) => {
+  const found = metrics.find((entry) => entry.label === label)
+  return found === undefined ? undefined : found.value
+}
+check('the rail derives density from edges and nodes', metricValue('Density') === '0.67', String(metricValue('Density')))
+check('the rail counts the languages in the payload', metricValue('Languages') === '3', String(metricValue('Languages')))
+check('the rail counts hotspot files from the stats payload', metricValue('Hotspots') === '5', String(metricValue('Hotspots')))
+check('the rail names the largest file from the payload', metricValue('Largest file') === '60-graph.js', String(metricValue('Largest file')))
+check('the rail formats freshness through the caller', metricValue('Freshness') === 'just now', String(metricValue('Freshness')))
+const payloadNumbers = new Set(
+  [
+    heroGraph.nodes.length,
+    heroGraph.edges.length,
+    Object.keys(heroProject.languages).length,
+    // Hotspots is a count of payload entries, not a number stored in the payload.
+    heroStats.topFiles.filter((entry) => entry.count >= 20).length,
+    ...heroStats.topFiles.map((entry) => entry.count),
+  ].map(String),
+)
+check(
+  'every number the rail shows exists in the payload',
+  metrics.every((entry) => !/^\d+$/.test(entry.value) || payloadNumbers.has(entry.value)),
+  metrics.map((entry) => `${entry.label}=${entry.value}`).join(', '),
+)
+
+const kinds = hero.heroKinds(heroNodes)
+check(
+  'the kind legend counts the whole slice',
+  kinds.reduce((sum, entry) => sum + entry.count, 0) === heroNodes.length && kinds[0].label === 'Function',
+  kinds.map((entry) => `${entry.label}:${entry.count}`).join(', '),
+)
+
+check('the hero caps the device pixel ratio', heroSource.includes('Math.min(2, window.devicePixelRatio || 1)'))
+check('the hero stops drifting under reduced motion', heroSource.includes('prefers-reduced-motion: reduce'))
+check('the hero falls back to the SVG composition', heroSource.includes('HeroSvg') && heroSource.includes('setFailed(true)'))
+check('the hero draws no colour of its own', !/#[0-9a-fA-F]{3,8}\b/.test(heroSource))
+check('the hero renders nothing without a graph', heroSource.includes('if (nodes.length === 0) return null'))
+const overviewSource = read('src/client/20-overview.js')
+check(
+  'Overview leads with the sphere',
+  overviewSource.indexOf('h(HeroSphere') !== -1 &&
+    overviewSource.indexOf('h(HeroSphere') < overviewSource.indexOf("title: 'Projects'"),
+)
+check('the hero stylesheet is registered', read('src/client/90-register.js').includes('HERO_CSS'))
+
 console.log(`visual: ${checker.passed} checks passed`)
 if (checker.failures.length > 0) {
   for (const failure of checker.failures) console.error(`  FAIL ${failure.label}${failure.detail ? ` — ${failure.detail}` : ''}`)

@@ -206,6 +206,20 @@ One type scale and one spacing rhythm, declared once in
 - Motion animates only `transform` and `opacity`, and is switched off under
   `prefers-reduced-motion: reduce`.
 
+### The Overview hero
+
+`src/client/22-hero.js` draws the selected project's graph as a sphere: nodes on
+a Fibonacci sphere in payload order, the same kind colours as the Graph tab, a
+perspective camera that drifts slowly, and satellites taken from
+`stats.topFiles` with connector lines that end on the node naming that file.
+The stat rail is derived, never hard-coded: density is `edges / nodes`,
+hotspots count files at or above 20 nodes, and freshness comes from
+`stats.updatedAt`. The hero is Canvas2D with the same DPR cap as the graph; if
+no 2D context is available it renders the static `HeroSvg` composition instead.
+`tests/visual.mjs` evaluates `heroSpherePoints`, `heroProject`,
+`heroSatellites`, `heroMetrics` and `heroKinds` directly, and fails if a rail
+number cannot be traced back to the payload.
+
 ### Which renderer runs when
 
 One layout, two cameras, and exactly one renderer per screen:

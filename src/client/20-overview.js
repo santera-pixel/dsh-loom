@@ -329,6 +329,7 @@ function OverviewView({ store, state }) {
         h(Button, { key: 'refresh', icon: 'refresh', onClick: () => store.refresh(), disabled: state.busy }, 'Refresh'),
       ],
     }),
+    state.selectedId !== null ? h(HeroSphere, { state, store }) : null,
     recovery !== null
       ? h('div', { className: 'dsh-loom-error' },
         h('div', null, `Recovered from a damaged store file: ${recovery} (quarantined).`),

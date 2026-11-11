@@ -59,7 +59,7 @@ function apply(ctx) {
   const insertStyle = () => {
     const element = document.createElement('style')
     element.setAttribute('data-plugin', PANEL_ID)
-    element.textContent = BASE_CSS + VIEW_CSS + DESIGN_CSS + SHELL_CSS
+    element.textContent = BASE_CSS + VIEW_CSS + DESIGN_CSS + SHELL_CSS + HERO_CSS
     document.head.appendChild(element)
     return () => {
       if (element.parentNode) element.parentNode.removeChild(element)
