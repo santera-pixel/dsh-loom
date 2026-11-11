@@ -1,8 +1,8 @@
-// Loom host half — the query engine shared by tools and routes.
+// Loom host half, the query engine shared by tools and routes.
 //
 // The engine exists to beat `grep`: an agent asks for a symbol, not for the fifty
-// places its name also appears. Ranking therefore has to be explainable — every
-// result carries `why`, so the caller can see which field produced the match —
+// places its name also appears. Ranking therefore has to be explainable, every
+// result carries `why`, so the caller can see which field produced the match , 
 // and deterministic, so repeated calls in one session agree on the order.
 //
 // Everything here is read-only over an in-memory LoomGraph (plus the repository
@@ -13,7 +13,7 @@
  *
  * The order is deliberate: an exact name beats a name prefix, which beats a
  * word-boundary hit, which beats a bare substring. The camel/snake tier sits
- * below substring on purpose — `projcard` matching `ProjectCard` is a useful
+ * below substring on purpose, `projcard` matching `ProjectCard` is a useful
  * guess, but a node that literally contains `projcard` is a better answer.
  */
 const QUERY_WEIGHTS = Object.freeze({
@@ -102,7 +102,7 @@ function initialsOf(words) {
  *
  * `projcard` + `['project', 'card']` -> 2; `castall` + `['cast', 'all']` -> 2.
  * Returns 0 when the needle cannot be covered. Words that do not start a match
- * are skipped, but a gap *inside* a match ends it — otherwise the tier would
+ * are skipped, but a gap *inside* a match ends it, otherwise the tier would
  * match almost anything.
  */
 function segmentCoverage(needle, words) {
@@ -446,7 +446,7 @@ function clampTextBytes(text, maxBytes) {
  * Read a symbol's source from disk with context lines.
  *
  * The node's `file` is repository-relative, so the read is clamped under `root`
- * — a graph carrying `../` must never turn a snippet request into an arbitrary
+ *, a graph carrying `../` must never turn a snippet request into an arbitrary
  * file read.
  *
  * @returns {Promise<{ node: object, file: string, startLine: number, endLine: number, text: string, truncated: boolean } | undefined>}
@@ -636,7 +636,7 @@ function nodeOf(graph, id) {
  * Callers, callees and structural edges around one symbol.
  *
  * `outgoing`/`incoming` are the raw edges plus the node on the other end, which
- * is what a caller needs to render "Wizard.cast —CALLS→ helper" without a
+ * is what a caller needs to render "Wizard.cast , CALLS→ helper" without a
  * second lookup.
  */
 function symbolRelations(graph, reference) {

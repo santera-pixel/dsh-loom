@@ -1,4 +1,4 @@
-// Loom host half — Markdown extraction.
+// Loom host half, Markdown extraction.
 //
 // Docs are part of the memory: headings become Section nodes, relative links
 // become REFERENCES_FILE candidates, and inline code spans become MENTIONS

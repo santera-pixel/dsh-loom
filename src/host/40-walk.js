@@ -1,4 +1,4 @@
-// Loom host half — repository walking and language detection.
+// Loom host half, repository walking and language detection.
 //
 // The walker is deliberately boring: breadth-first over directories, skipping
 // symlinks (loop safety), dot-directories, excluded globs and oversized files.
@@ -350,7 +350,9 @@ async function inspectRoot(root, settings) {
     report.code = 'no_files'
   }
   const unreadable = walked.skipped.filter((entry) => entry.reason.startsWith('unreadable')).length
-  const symlinks = walked.skipped.filter((entry) => entry.reason === 'symlink').length
+  const symlinkEntries = walked.skipped.filter((entry) => entry.reason.startsWith('symlink'))
+  const symlinks = symlinkEntries.length
+  const symlinkLoops = symlinkEntries.filter((entry) => entry.reason.startsWith('symlink loop')).length
   const tooLarge = walked.skipped.filter((entry) => entry.reason.startsWith('too large')).length
   if (unreadable > 0) report.warnings.push(`${unreadable} folders or files could not be read and will be skipped`)
   if (symlinks > 0) {
@@ -358,6 +360,13 @@ async function inspectRoot(root, settings) {
       symlinks === 1
         ? '1 symlink will be skipped: Loom never follows them, so linked code is not indexed'
         : `${symlinks} symlinks will be skipped: Loom never follows them, so linked code is not indexed`,
+    )
+  }
+  if (symlinkLoops > 0) {
+    report.warnings.push(
+      symlinkLoops === 1
+        ? '1 of them points back into the folder itself, so it would loop'
+        : `${symlinkLoops} of them point back into the folder itself, so they would loop`,
     )
   }
   if (tooLarge > 0) {

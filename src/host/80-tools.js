@@ -1,4 +1,4 @@
-// Loom host half — the seventeen model-facing tools.
+// Loom host half, the seventeen model-facing tools.
 //
 // `output.render` is the only thing a model ever sees, so every renderer repeats
 // the facts the model needs to decide the next call (ids, roots, counts, and an
@@ -57,14 +57,14 @@ function defaultProject(store) {
 function requireProject(store, reference) {
   const project = reference === '' ? defaultProject(store) : store.findProject(reference)
   if (project === undefined) {
-    throw new Error(reference === '' ? 'no project has been indexed yet — call index_repository first' : `unknown project: ${reference}`)
+    throw new Error(reference === '' ? 'no project has been indexed yet, call index_repository first' : `unknown project: ${reference}`)
   }
   return project
 }
 
 /** Shared line for "where am I" in renders. */
 function projectLine(project) {
-  return `${project.name} (${project.id}) — ${formatAge(project.lastIndexedAt)}, ${groupDigits(project.nodes)} nodes / ${groupDigits(project.edges)} edges / ${groupDigits(project.files)} files`
+  return `${project.name} (${project.id}), ${formatAge(project.lastIndexedAt)}, ${groupDigits(project.nodes)} nodes / ${groupDigits(project.edges)} edges / ${groupDigits(project.files)} files`
 }
 
 function registerLoomTools(ctx, store) {
@@ -216,7 +216,7 @@ function registerLoomTools(ctx, store) {
       render(args, value) {
         if (value.project !== undefined) {
           const lines = [projectLine(value.project), `Status: ${value.project.status}, indexed ${formatAge(value.project.lastIndexedAt)}`]
-          if (value.run !== undefined) lines.push(`Run: ${value.run.id} — ${value.run.phase}, ${value.run.filesDone}/${value.run.filesTotal || '?'} files`)
+          if (value.run !== undefined) lines.push(`Run: ${value.run.id}, ${value.run.phase}, ${value.run.filesDone}/${value.run.filesTotal || '?'} files`)
           lines.push(`Languages: ${Object.entries(value.project.languages ?? {}).map(([language, count]) => `${language} ${count}`).join(', ') || 'none recorded'}`)
           return textBlocks(lines.join('\n'))
         }
@@ -280,7 +280,7 @@ function registerLoomTools(ctx, store) {
         if (value.total === 0) return textBlocks(`No matches for ${JSON.stringify(value.query)}. Next: search_code to grep file contents, or search_graph with a broader term.`)
         const lines = [`${value.total} match(es) for ${JSON.stringify(value.query)} in ${value.project.name}${value.truncated ? ' (truncated)' : ''}:`, '']
         for (const hit of value.results) {
-          lines.push(`• ${hit.node.qname} [${hit.node.label}] ${hit.node.file}:${hit.node.line} — score ${hit.score}`)
+          lines.push(`• ${hit.node.qname} [${hit.node.label}] ${hit.node.file}:${hit.node.line}, score ${hit.score}`)
           if (hit.why !== undefined) lines.push(`  ${hit.why}`)
         }
         lines.push('', `Next: get_code_snippet with reference "${value.results[0].node.qname}", or trace_path from it.`)
@@ -353,7 +353,7 @@ function registerLoomTools(ctx, store) {
       schema: {},
       render(args, value) {
         if (value.entries.length === 0) return textBlocks(`No symbols indexed for ${value.file}. Next: search_code or index the repository.`)
-        const lines = [`${value.file} — ${value.entries.length} symbol(s):`]
+        const lines = [`${value.file}, ${value.entries.length} symbol(s):`]
         for (const entry of value.entries) {
           lines.push(`${'  '.repeat(entry.depth)}${entry.line}: ${entry.label} ${entry.name}${entry.signature === '' ? '' : ` ${entry.signature}`}`)
         }
@@ -430,7 +430,7 @@ function registerLoomTools(ctx, store) {
     description: 'Find paths between two symbols. Modes: calls, usage, data_flow, cross_service, topology, deploy, run, any. Depth 1–15. Breadth-first, so the first path is the shortest.',
     parameters: objectSchema({
       from: { type: 'string', description: 'Start symbol (qualified name, bare name, or id).' },
-      to: { type: 'string', description: 'End symbol (optional — omit to list everything reachable).' },
+      to: { type: 'string', description: 'End symbol (optional, omit to list everything reachable).' },
       project: { type: 'string', description: 'Project id, root, or name (defaults to the newest).' },
       mode: { type: 'string', enum: ['calls', 'usage', 'data_flow', 'cross_service', 'topology', 'deploy', 'run', 'any'], description: 'Edge family (default calls).' },
       direction: { type: 'string', enum: ['out', 'in', 'both'], description: 'Traversal direction (default out).' },
@@ -477,7 +477,7 @@ function registerLoomTools(ctx, store) {
     description: 'Alias for trace_path (upstream codebase-memory-mcp name). Find paths between two symbols.',
     parameters: objectSchema({
       from: { type: 'string', description: 'Start symbol (qualified name, bare name, or id).' },
-      to: { type: 'string', description: 'End symbol (optional — omit to list everything reachable).' },
+      to: { type: 'string', description: 'End symbol (optional, omit to list everything reachable).' },
       project: { type: 'string', description: 'Project id, root, or name (defaults to the newest).' },
       mode: { type: 'string', enum: ['calls', 'usage', 'data_flow', 'cross_service', 'topology', 'deploy', 'run', 'any'], description: 'Edge family (default calls).' },
       direction: { type: 'string', enum: ['out', 'in', 'both'], description: 'Traversal direction (default out).' },
@@ -727,7 +727,7 @@ function registerLoomTools(ctx, store) {
         if (value.mode === 'sections') {
           return textBlocks([`ADR sections (${value.sections.length}):`, ...value.sections.map((section) => `• ${section}`), '', 'Next: manage_adr mode "update" with a sections object.'].join('\n'))
         }
-        const lines = [`ADR for ${value.project.name}: ${value.adr.sections.title || '(untitled)'} — ${value.adr.sections.status}`]
+        const lines = [`ADR for ${value.project.name}: ${value.adr.sections.title || '(untitled)'}, ${value.adr.sections.status}`]
         for (const key of ['context', 'decision', 'consequences', 'alternatives']) {
           if (value.adr.sections[key] !== '') lines.push('', `${key}: ${value.adr.sections[key]}`)
         }

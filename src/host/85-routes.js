@@ -1,4 +1,4 @@
-// Loom host half — HTTP surface for the panel.
+// Loom host half, HTTP surface for the panel.
 //
 // The web server hands this a plain Node request/response pair under one prefix
 // (`/dsh-loom`), so the handler is Node-style rather than Fetch: read the URL,
@@ -116,7 +116,7 @@ function indexErrorCode(message) {
 
 /**
  * Preview a typed root: what exists there, what Loom would index, and what it
- * refuses. Read-only — the panel calls this while the user types, so it must
+ * refuses. Read-only, the panel calls this while the user types, so it must
  * answer for nonsense input too.
  */
 async function describeRoot(store, root) {

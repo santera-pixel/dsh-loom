@@ -1,5 +1,5 @@
 // Index-flow suite: the paths a user actually walks when pointing Loom at a
-// folder — including the ones that used to fail silently in the panel.
+// folder, including the ones that used to fail silently in the panel.
 //
 // Covers project-id derivation (dot folders, underscores, long and unicode
 // names), the read-only root preview behind the form, every refusal message,
@@ -139,6 +139,6 @@ try {
 
 console.log(`index-flow: ${checker.passed} checks passed`)
 if (checker.failures.length > 0) {
-  for (const failure of checker.failures) console.error(`  FAIL ${failure.label}${failure.detail ? ` — ${failure.detail}` : ''}`)
+  for (const failure of checker.failures) console.error(`  FAIL ${failure.label}${failure.detail ? `, ${failure.detail}` : ''}`)
   process.exit(1)
 }

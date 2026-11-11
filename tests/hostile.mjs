@@ -20,7 +20,7 @@ async function put(rel, contents) {
 
 try {
   await put('deep/' + 'a/'.repeat(25) + 'leaf.js', 'export function deepLeaf() { return 1 }\n')
-  await put('unicode/æ—¥æœ¬èªž-ðŸŽ‹.js', 'export function unicodeName() { return 2 }\n')
+  await put('unicode/日本語-🎋.js', 'export function unicodeName() { return 2 }\n')
   await put('crlf/windows.js', 'export class Windows {\r\n  method() {\r\n    return 3\r\n  }\r\n}\r\n')
   await put('empty.js', '')
   await put('binary.bin', Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe, 0x00]))
@@ -49,7 +49,7 @@ try {
   checker.check('walker did not leave the root through the escape link', rels.every((rel) => !rel.startsWith('escape/')), rels.slice(0, 5).join(','))
   checker.check('deep leaf was found', rels.some((rel) => rel.endsWith('leaf.js')))
   checker.check('beyond-cap nesting was not followed', rels.every((rel) => !rel.includes('tooDeep.js')), rels.filter((rel) => rel.includes('tooDeep')).join(','))
-  checker.check('unicode path was found', rels.some((rel) => rel.includes('æ—¥æœ¬èªž-ðŸŽ‹')), rels.filter((rel) => rel.includes('æ—¥æœ¬èªž')).join(','))
+  checker.check('unicode path was found', rels.some((rel) => rel.includes('日本語-🎋')), rels.filter((rel) => rel.includes('日本語')).join(','))
   checker.check('oversized minified bundle was skipped', rels.every((rel) => !rel.includes('bundle.min.js')))
   checker.check('oversized plain file was skipped', rels.every((rel) => !rel.includes('huge/plain.js')))
   checker.check('skips are explained', walk.skipped.length >= 2, JSON.stringify(walk.skipped.slice(0, 3)))

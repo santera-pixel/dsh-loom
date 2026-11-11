@@ -1,4 +1,4 @@
-// Loom host half — small utilities shared by every other part.
+// Loom host half, small utilities shared by every other part.
 //
 // Deliberately dependency-free: hashing, path normalisation, glob matching,
 // atomic JSON writes and a bounded worker pool.
@@ -39,7 +39,7 @@ function toPosix(value) {
 /** Normalise a repo-relative path for the graph (forward slashes, no `./`). */
 function normalizeRel(value) {
   const posix = toPosix(value).replace(/^(\.\/)+/, '').replace(/\/+$/, '')
-  // The repository root is the empty path, not "." — "." would become a phantom
+  // The repository root is the empty path, not ".", "." would become a phantom
   // file entry in every byFile index.
   return posix === '.' ? '' : posix
 }

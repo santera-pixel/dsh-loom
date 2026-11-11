@@ -1,4 +1,4 @@
-// Loom host half — the graph model.
+// Loom host half, the graph model.
 //
 // A project graph is a flat node list plus a flat edge list, with the indexes
 // every query needs built once on load:
@@ -216,7 +216,7 @@ class LoomGraph {
 
   /**
    * Nodes directly reachable from `nodeId`. `direction` is 'out' (default),
-   * 'in', or 'both' — the panel's focus view needs the undirected version.
+   * 'in', or 'both', the panel's focus view needs the undirected version.
    */
   neighbours(nodeId, types, direction = 'out') {
     if (direction === 'in') {

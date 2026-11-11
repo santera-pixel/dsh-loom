@@ -1,4 +1,4 @@
-# Loom internals — contracts for contributors and agents
+# Loom internals, contracts for contributors and agents
 
 This file is the seam documentation. If you add an extractor, a tool, a route or
 a tab, the shapes below are what the rest of the plugin already assumes.
@@ -18,7 +18,7 @@ tests/*.mjs              node:test-free suites driven by tests/harness.mjs
   imports live in `src/host/00-imports.js`, all exports in
   `src/host/99-exports.js`.
 - `function` declarations are hoisted, so a part may call a function defined in
-  a later part — but **never at module top level**, only from inside a function
+  a later part, but **never at module top level**, only from inside a function
   body that runs after load.
 - `const`/`let` are in the temporal dead zone until their part runs, so a later
   part may not reference an earlier file's `const` at top level either. Keep
@@ -28,12 +28,12 @@ tests/*.mjs              node:test-free suites driven by tests/harness.mjs
   body of a factory whose only import is `require('react')`.
 
 Client parts may only use theme variables from
-`docs/CONTRACTS.md` §7 — the smoke test fails the build if a stray `--dsw-*`
+`docs/CONTRACTS.md` §7, the smoke test fails the build if a stray `--dsw-*`
 token appears.
 
 ## 2. Graph model
 
-Node labels (28) — the `kind` an extractor emits must be one of these:
+Node labels (28), the `kind` an extractor emits must be one of these:
 
 ```
 Project Package Folder File Module Section Class Struct Interface Trait Enum
@@ -97,7 +97,7 @@ Rules:
 - `relations` are by **name**: the resolver links them to a same-file symbol
   first, then to a globally unique symbol; unresolved ones land in
   `report.unresolvedRelations`. Use them for heritage, JSX component usage,
-  decorators, raises/throws — anything that is not a call.
+  decorators, raises/throws, anything that is not a call.
 - Do not emit `DEFINES`, `CONTAINS_*`, `CALLS` or `CALL_REFERENCE` yourself; the
   resolver owns those. Calls go through `calls`, not `relations`.
 - Never emit a declaration's own line as a call site.
@@ -124,7 +124,7 @@ A tool is a plain object registered with `ctx.tools.register`:
 }
 ```
 
-`output.render` is the **only** thing the model sees — the raw value never
+`output.render` is the **only** thing the model sees, the raw value never
 reaches it. Render complete facts (ids, counts, paths, and a `Next:` hint), not
 a JSON dump, and keep it under a few hundred lines.
 
@@ -147,7 +147,7 @@ heavy must go through `loadGraphCached` so a polling panel reuses one graph.
 
 ## 6. Client
 
-- `const React = require('react'); const h = React.createElement` — no JSX.
+- `const React = require('react'); const h = React.createElement`, no JSX.
 - State lives in the single store (`createStore`) and views subscribe with
   `useStore(store)`. Views are pure functions of the snapshot.
 - All user-visible strings are currently English literals; the locale files ship
@@ -206,6 +206,26 @@ One type scale and one spacing rhythm, declared once in
 - Motion animates only `transform` and `opacity`, and is switched off under
   `prefers-reduced-motion: reduce`.
 
+### Graph labels
+
+`visibleLabels()` in `src/client/58-graph-math.js` places label **boxes**, not
+one label per screen cell: a name is about 6.4 px per character, so a
+28-character name is roughly 180 px wide and two labels in adjacent 76 px cells
+would still overlap. A candidate box that touches a placed one is dropped. Order
+is selected, then hovered, then the ten highest-degree hubs (their rank comes
+from the degree map, not from payload order), then everything else in payload
+order. `tests/visual.mjs` checks wide names 80 px apart, short names that touch,
+and that a selected or high-degree node wins its space.
+
+`Top` is the flat tab, not a top-down orbit frame: it zeroes the orbit, fits the
+camera and switches the painter back with `setMode('flat')`, so
+`canvas.dataset.view` reads `flat`. The 2.5D view is entered only through `3D`.
+
+Every inspector rail (`Split` with `resizable`) persists its width under
+`sessionStorage`; keys are `loom.rail.width` for the search source and
+`loom.rail.graph` for the graph inspector. A rail that only summarises (the
+Overview language list) is not resizable.
+
 ### The Overview hero
 
 `src/client/22-hero.js` draws the selected project's graph as a sphere: nodes on
@@ -224,20 +244,20 @@ number cannot be traced back to the payload.
 
 One layout, two cameras, and exactly one renderer per screen:
 
-1. **Canvas2D — always.** `getContext('2d')` paints nodes, edges and labels for
+1. **Canvas2D, always.** `getContext('2d')` paints nodes, edges and labels for
    both the flat camera and the 2.5D orbit camera (`drawGraph` / `drawGraph3D`).
    This is the guaranteed path on every platform.
-2. **WebGL2 — probe only.** `probeWebgl2()` asks for a `webgl2` context,
+2. **WebGL2, probe only.** `probeWebgl2()` asks for a `webgl2` context,
    requires real `createShader`/`getParameter` entry points, releases it, and
    records the answer as `data-webgl2="yes|no"` on the canvas. Nothing is
    mounted on top of it: Chromium deprecated the automatic SwiftShader
    fallback, and a GPU-less host must not be able to blank the tab. Verified
-   both ways — `--disable-gpu` reports `no`, ANGLE/SwiftShader reports
+   both ways, `--disable-gpu` reports `no`, ANGLE/SwiftShader reports
    `yes`, and `data-renderer="canvas2d"` either way with the graph painted.
-3. **Static SVG — fallback.** When `getContext('2d')` throws or returns null the
+3. **Static SVG, fallback.** When `getContext('2d')` throws or returns null the
    tab renders `GraphImage`: the same layout as SVG, one line per edge, one
    circle per node, click-to-select.
 
 Bundle cost of the whole visual layer (nine tabs, graph math, camera, 2.5D):
-92,759 → 130,110 bytes raw and 22,901 → 32,636 bytes gzip — **+9.7 KB gzip,
+92,759 → 130,110 bytes raw and 22,901 → 32,636 bytes gzip, **+9.7 KB gzip,
 zero runtime dependencies**. For scale, three.js alone is ~166 KB gzip.

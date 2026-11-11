@@ -1,11 +1,11 @@
-// Loom host half — JavaScript / TypeScript extraction.
+// Loom host half, JavaScript / TypeScript extraction.
 //
 // The reference product uses tree-sitter. Loom's first extractor is a masked
 // scanner instead: it blanks comments, regex literals, string bodies and
 // template text while preserving byte offsets and newlines, then reads
 // declarations, imports and call sites off the masked text. A `${…}`
 // interpolation stays live code, so a call written inside one is still a call
-// site. That is intentionally approximate — it never throws on malformed input,
+// site. That is intentionally approximate, it never throws on malformed input,
 // reports each recovery in `warnings`, costs one pass, and the exact call graph
 // is refined by the resolver. Remaining limit: JSX text is treated as plain code.
 
@@ -45,15 +45,15 @@ const JS_WORD_CHAR = /[A-Za-z0-9_$]/
  * Two copies come out, the same length as the input and keeping every newline,
  * so an index into either still maps back to a real source offset:
  *
- *   code — comments and regex literals blanked, string bodies kept (the import
+ *   code, comments and regex literals blanked, string bodies kept (the import
  *          scan needs the specifier text);
- *   body — the same, plus string bodies and template text blanked, except that
+ *   body, the same, plus string bodies and template text blanked, except that
  *          a `${…}` interpolation stays live code. A call written inside a
  *          template expression is still a call site; only the literal text of
  *          the template is hidden.
  *
- * The scanner keeps a stack of frames — root code, template text, interpolation
- * — instead of one flat state, so a template nested inside another template's
+ * The scanner keeps a stack of frames, root code, template text, interpolation
+ *, instead of one flat state, so a template nested inside another template's
  * interpolation works and braces are counted for the frame that owns them.
  *
  * A slash opens a regex only where an expression may begin: at the start, after
@@ -62,8 +62,8 @@ const JS_WORD_CHAR = /[A-Za-z0-9_$]/
  * alone; `//` and `/*` are comments first, never a regex. A slash touching `<`
  * is a JSX closing tag rather than a regex (`a < /re/` still needs its space).
  *
- * Every recovery is reported in `warnings` — unterminated template, block
- * comment, or string — and no input makes this throw.
+ * Every recovery is reported in `warnings`, unterminated template, block
+ * comment, or string, and no input makes this throw.
  */
 function maskJsText(text, lineAt) {
   const code = text.split('')

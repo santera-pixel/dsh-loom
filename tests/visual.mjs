@@ -1,5 +1,5 @@
 // Visual contract suite: the design decisions that are checkable without a
-// browser — type scale, colour tokens, contrast floors, label de-duplication,
+// browser, type scale, colour tokens, contrast floors, label de-duplication,
 // the layout budget, the 2.5D projection, and reduced-motion coverage.
 //
 // Geometry is evaluated straight from src/client/58-graph-math.js, so this
@@ -100,6 +100,46 @@ function makeGraph(count, edgeCount) {
   check('the selected node wins its cell', withSelection.some((entry) => entry.node.id === 'b'))
   const offscreen = math.visibleLabels(nodes, positions, camera, 400, 300, {})
   check('labels outside the viewport are dropped', !offscreen.some((entry) => entry.node.id === 'c'))
+}
+
+{
+  // A cell test reserved 76 px for a name that is 180 px wide at 11 px, so two
+  // adjacent-cell labels could still overlap. These are the same 80 px apart.
+  const wide = 'handleIncomingRequestAndDispatch'
+  const nodes = [
+    { id: 'first', name: wide, label: 'Function' },
+    { id: 'middle', name: wide, label: 'Function' },
+    { id: 'last', name: wide, label: 'Function' },
+  ]
+  const positions = new Map([
+    ['first', { x: 100, y: 100 }],
+    ['middle', { x: 180, y: 100 }],
+    ['last', { x: 260, y: 100 }],
+  ])
+  const camera = { k: 1, tx: 0, ty: 0 }
+  const plain = math.visibleLabels(nodes, positions, camera, 900, 400, {})
+  check('wide names 80 px apart do not all get painted', plain.length === 1, `${plain.length} of 3 painted: ${plain.map((entry) => entry.node.id).join(', ')}`)
+  check('without a priority the first node in payload order wins', plain[0]?.node.id === 'first', String(plain[0]?.node.id))
+  const ranked = math.visibleLabels(nodes, positions, camera, 900, 400, { priority: new Map([['last', 10]]) })
+  check('a high-priority hub gets its box placed first', ranked[0]?.node.id === 'last', String(ranked[0]?.node.id))
+  const chosen = math.visibleLabels(nodes, positions, camera, 900, 400, { selected: 'middle' })
+  check('the selected node is placed before any unranked node', chosen[0]?.node.id === 'middle', String(chosen[0]?.node.id))
+  const narrow = [
+    { id: 'left', name: 'go', label: 'Function' },
+    { id: 'right', name: 'go', label: 'Function' },
+  ]
+  const narrowPositions = new Map([
+    ['left', { x: 100, y: 100 }],
+    ['right', { x: 106, y: 100 }],
+  ])
+  const shortPair = math.visibleLabels(narrow, narrowPositions, camera, 900, 400, {})
+  check('short names still collide when their boxes touch', shortPair.length === 1, `${shortPair.length} of 2 painted`)
+  const spaced = new Map([
+    ['left', { x: 100, y: 100 }],
+    ['right', { x: 160, y: 100 }],
+  ])
+  const roomy = math.visibleLabels(narrow, spaced, camera, 900, 400, {})
+  check('short names with room between them both survive', roomy.length === 2, `${roomy.length} of 2 painted`)
 }
 
 {
@@ -376,6 +416,6 @@ check('the hero stylesheet is registered', read('src/client/90-register.js').inc
 
 console.log(`visual: ${checker.passed} checks passed`)
 if (checker.failures.length > 0) {
-  for (const failure of checker.failures) console.error(`  FAIL ${failure.label}${failure.detail ? ` — ${failure.detail}` : ''}`)
+  for (const failure of checker.failures) console.error(`  FAIL ${failure.label}${failure.detail ? `, ${failure.detail}` : ''}`)
   process.exit(1)
 }

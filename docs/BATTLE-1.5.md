@@ -48,6 +48,29 @@ edges. Created in 4.8 s.
 | files deleted ahead of the walker | `vanished during the walk` per entry, walk keeps going |
 | unicode path with spaces | indexed, searchable |
 
+## The cold check that tried to refute this file
+
+A separate read-only pass, given only `docs/RELEASE-1.5.md` and the repository,
+tried to refute every claim. It found one behaviour that did not match its
+sentence (`Top` left the 3D painter running), one mechanism weaker than its name
+(label de-duplication was a cell test, so a wide name could still overlap a
+neighbour), one silent gap (extractor errors were stored and never rendered), and
+five claims that were true only in the cases the author happened to try:
+
+| Claim as first written | What the check found | Now |
+| --- | --- | --- |
+| any absolute folder path indexes | the store folder and an empty folder are absolute and refused | the claim names both refusals |
+| loading states are skeletons, not spinners | panes are; the header and run bar are spinners on purpose | the claim says panes |
+| the inspector rail is resizable | four of six rails had a handle | the graph inspector has one too; the Overview rail is a summary |
+| the hero shows the project's graph, five largest files | it shows the loaded slice, and "largest" means most symbols | the claim says slice and symbols |
+| 6,000 nodes stay interactive | one run of the 1,500 ms layout budget measured 2,093 ms | 22 iterations above 4,000 nodes, measured 0.63-0.69 s |
+| labels never overlap | a cell is 76 px, a 28-character name is about 180 px | boxes collide, placed in priority order |
+| `Top` returns to a view identical to the 2D tab | it was a top-down orbit frame | it switches back to the flat painter |
+
+The verdict on the original document was "do not ship as written". Everything in
+the table is fixed, or the sentence now says what is true. `npm test` after the
+fixes: 18 suites, 1,261 checks.
+
 ## What this does not prove
 
 - Frame rate on a 24,000-node graph in a real browser. `scripts/bench-graph.mjs`

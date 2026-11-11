@@ -1,4 +1,4 @@
-// Loom host half — turning extraction results into a graph.
+// Loom host half, turning extraction results into a graph.
 //
 // This is the only place that decides node identity and edge shape, so the
 // extractors stay pure data producers. The resolver links imports to files or

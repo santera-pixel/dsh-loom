@@ -1,5 +1,5 @@
 // Contracts suite: the guarantees the acceptance checklists name, proven at the
-// boundary where they are easy to break — the store on disk, the graph cap, the
+// boundary where they are easy to break, the store on disk, the graph cap, the
 // trace/snippet/architecture shapes, and the tool surface a model actually calls.
 //
 // Everything uses a throwaway DSH_HOME and a throwaway repository.

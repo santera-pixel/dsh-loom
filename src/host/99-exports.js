@@ -1,4 +1,4 @@
-// Loom host half — plugin exports.
+// Loom host half, plugin exports.
 //
 // The harness loads this module once per profile: `inject` names the services
 // the mount needs, `apply` wires the store, the HTTP surface and the tools, and

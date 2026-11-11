@@ -1,4 +1,4 @@
-// Loom host half — persistence.
+// Loom host half, persistence.
 //
 // Layout under the DSH home (DSH_HOME wins, else ~/.dsh):
 //
@@ -380,7 +380,7 @@ class LoomStore {
     const file = this.graphPath(projectId)
     const payload = graph.toJSON()
     // The new payload replaces whatever the cache holds, whether or not the
-    // rename lands — a stale graph is worse than a re-read.
+    // rename lands, a stale graph is worse than a re-read.
     this.graphCache.delete(projectId)
     return this.queue(async () => {
       await mkdir(dirname(file), { recursive: true })

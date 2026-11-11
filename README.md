@@ -1,4 +1,4 @@
-# Loom — codebase memory for DeepSeek Harness
+# Loom: codebase memory for DeepSeek Harness
 
 Loom is a native harness plugin (host half + React panel) that builds a persistent, queryable
 code-intelligence graph from a repository and hands it to the agent as **17 tools**, with a
@@ -14,7 +14,7 @@ harness process, stores its index under `$DSH_HOME/dsh-loom`, and adds one sideb
 
 ## What it does
 
-- **Indexes a repository on demand** — 12 language extractors (JavaScript/TypeScript incl. JSX/TSX,
+- **Indexes a repository on demand**: 12 language extractors (JavaScript/TypeScript incl. JSX/TSX,
   Python, Go, Rust, Java, Kotlin, C#, C/C++, PHP, Ruby, Swift) plus infrastructure and documentation
   extractors: Dockerfile, docker-compose, Kubernetes/Helm/Kustomize, Terraform/HCL, Makefile,
   GitHub Actions, GitLab CI, Ansible, and manifests (`package.json`, `tsconfig`, `pyproject.toml`,
@@ -38,13 +38,13 @@ All nine tabs, rendered from the real client bundle against a real index of this
 
 | | |
 | --- | --- |
-| **Search** — ranked hits, score, source window | **Outline** — symbols of one file in order |
+| **Search**: ranked hits, score, source window | **Outline**: symbols of one file in order |
 | ![Search](docs/media/search.png) | ![Outline](docs/media/outline.png) |
-| **Trace** — every hop with its edge type | **Architecture** — languages, packages, hotspots |
+| **Trace**: every hop with its edge type | **Architecture**: languages, packages, hotspots |
 | ![Trace](docs/media/trace.png) | ![Architecture](docs/media/architecture.png) |
-| **Graph** — force layout, click to inspect | **Schema** — labels, edges, Cypher console |
+| **Graph**: force layout, click to inspect | **Schema**: labels, edges, Cypher console |
 | ![Graph](docs/media/graph.png) | ![Schema](docs/media/schema.png) |
-| **ADR** — six-section decision record | **Settings** — excludes, budgets, toggles |
+| **ADR**: six-section decision record | **Settings**: excludes, budgets, toggles |
 | ![ADR](docs/media/adr.png) | ![Settings](docs/media/settings.png) |
 
 ## Install
@@ -79,22 +79,22 @@ Enable it in **Settings → Plugins**, then open **Loom** in the sidebar.
 | `manage_adr` | Read/update the architecture decision record stored beside the index |
 | `ingest_traces` | Record observed caller→callee pairs from runtime traces |
 
-Every tool renders its own text — ids, counts, and a concrete next step — so the model does not
+Every tool renders its own text, ids, counts, and a concrete next step, so the model does not
 have to re-query to use the answer.
 
 ## The panel
 
 Nine tabs, all live over the HTTP routes below:
 
-- **Overview** — projects, index form with progress/cancel, languages, largest files.
-- **Search** — ranked hits with score rationale; selecting a hit shows its source window.
-- **Outline** — symbols of a file in source order.
-- **Trace** — from/to, mode, direction, depth; renders each hop with its edge type.
-- **Architecture** — language mix, packages, hotspots, strongly-connected clusters, entry points, routes.
-- **Graph** — a deterministic force layout of up to a few hundred nodes, click to inspect.
-- **Schema** — label/edge counts and a read-only Cypher console with a result table.
-- **ADR** — the six-section decision record with save history.
-- **Settings** — excludes, budgets, hidden/test toggles, auto-index.
+- **Overview**: projects, index form with progress/cancel, languages, largest files.
+- **Search**: ranked hits with score rationale; selecting a hit shows its source window.
+- **Outline**: symbols of a file in source order.
+- **Trace**: from/to, mode, direction, depth; renders each hop with its edge type.
+- **Architecture**: language mix, packages, hotspots, strongly-connected clusters, entry points, routes.
+- **Graph**: a deterministic force layout of up to a few hundred nodes, click to inspect.
+- **Schema**: label/edge counts and a read-only Cypher console with a result table.
+- **ADR**: the six-section decision record with save history.
+- **Settings**: excludes, budgets, hidden/test toggles, auto-index.
 
 ## HTTP surface
 
@@ -146,7 +146,7 @@ node scripts/shots.mjs      # render the nine tabs into docs/media/ (needs a Chr
 
 `src/host` parts concatenate in filename order into one module; only the first and last part
 carry `import`/`export`. `docs/CONTRACTS.md` is the seam document (labels, extractor contract,
-tool contract, route conventions, theme tokens, test conventions) — read it before adding a part.
+tool contract, route conventions, theme tokens, test conventions), read it before adding a part.
 `docs/internals.md` explains the pipeline, the identity rules, and every known limit.
 
 ## Relationship to codebase-memory-mcp
@@ -183,7 +183,7 @@ That trade is spelled out in [docs/internals.md](docs/internals.md#limits-and-fa
   node.
 - YAML is parsed by a small subset parser, not a full one: anchors, aliases and multi-line scalars
   are handled loosely.
-- Re-indexing is a full rebuild — there is no incremental update.
+- Re-indexing is a full rebuild, there is no incremental update.
 - Single-process, single-user: the store is per `DSH_HOME`, not a shared service.
 - Cypher support is a read-only subset; anything else fails with `unsupported Cypher: …`.
 

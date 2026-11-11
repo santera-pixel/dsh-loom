@@ -4,7 +4,50 @@ All notable changes to Loom are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.1] — 2026-11-07
+## [1.5.0] - 2026-11-12
+
+The release where Loom stopped being a viewer and became a tool you could hand
+to someone else. Indexing accepts the folders people actually have, hostile
+trees are reported instead of fatal, and the panel has a shell, a hero and a
+camera.
+
+### Added
+
+- A folder preview: `GET /projects/inspect` counts files, folds the language
+  mix, samples paths and names every reason a root cannot be indexed. The index
+  form asks it on a 280 ms debounce and refuses to submit a root that would fail.
+- A project switcher, a `Ctrl`/`Cmd`+K command palette, `1`-`9` tab shortcuts,
+  skeletons for list and detail panes, and resizable inspector rails whose width
+  survives the session.
+- The Overview hero: the project's graph on a sphere with the busiest files
+  labelled and a rail derived from the payload.
+- A 2.5D orbit view of the graph camera, with depth fade and edge occlusion.
+- Diagnostics that outlive the toast: run warnings, truncation, skipped entries
+  and files whose extractor threw are stored with the project and listed in its
+  detail view.
+- `tests/battle.mjs` (hostile trees), `tests/index-flow.mjs` (the index form),
+  `tests/visual.mjs` (design and geometry), `scripts/battle-scale.mjs`
+  (100,000 files and 20,000 nodes, measured) and `scripts/bench-graph.mjs`.
+- `docs/RELEASE-1.5.md`, `docs/BATTLE-1.5.md`, `docs/DESIGN.md`,
+  `docs/DELIVERY-GATE-1.5.md`.
+
+### Fixed
+
+- Folder names that start with a dot or underscore, contain spaces or non-ASCII
+  characters, or are long enough to overflow a project id are indexable:
+  `slugOf()` trims to alphanumeric ends and caps the slug at 55 characters.
+- The "Index repository" button did nothing on submit; it submits.
+- `normalizeProjectEntry()` dropped `skipped` and `extractorErrors` on every
+  save, so the coverage view always read empty.
+- A poll for a project the user had switched away from could overwrite the
+  visible detail.
+- The walker counted symlinks with a reason string that no longer matched, so
+  the preview never warned about them.
+- The switcher menu floated over the tab row (missing `position: relative`).
+- Number fields stretched to the height of their flex column.
+- Em dashes, replaced with the punctuation the sentence actually wanted.
+
+## [1.0.1] - 2026-11-07
 
 Security release from an independent adversarial audit (11 probes, every finding reproduced).
 No API, tool name, or store format changed; existing archives load unchanged.
@@ -40,7 +83,7 @@ No API, tool name, or store format changed; existing archives load unchanged.
 ### Added
 
 - `tests/security.mjs` (41 checks): every finding above, red against 1.0.0, green here.
-## [1.0.0] — 2026-11-07
+## [1.0.0], 2026-11-07
 
 First release. Loom is a native DeepSeek Harness plugin (host half + React panel) that indexes a
 repository into a persistent graph and exposes it to the agent through 17 tools and to humans
@@ -53,12 +96,12 @@ through a nine-tab panel.
 - **Indexing pipeline**: repository walker with skip/allow rules (including `.github/workflows`,
   `.gitlab`, `.circleci`, `.devcontainer`), per-file extractors, resolver, atomic store.
 - **12 language extractors**: JavaScript/TypeScript (incl. JSX/TSX), Python, Go, Rust, Java, Kotlin,
-  C#, C/C++, PHP, Ruby, Swift — symbols with line spans, imports, call sites, and heritage/usage
+  C#, C/C++, PHP, Ruby, Swift, symbols with line spans, imports, call sites, and heritage/usage
   relations.
 - **Markdown**: `Section` nodes with real `endLine` spans, relative links as `REFERENCES_FILE`,
   inline code spans as `MENTIONS`.
 - **Infrastructure extractors**: Dockerfile, docker-compose, Kubernetes, Kustomize, Helm,
-  Terraform/HCL, Makefile, GitHub Actions, GitLab CI, Ansible — backed by a dependency-free YAML
+  Terraform/HCL, Makefile, GitHub Actions, GitLab CI, Ansible, backed by a dependency-free YAML
   subset parser with line numbers.
 - **Manifest awareness**: `package.json`, `tsconfig.json` (incl. `paths` aliases), `pyproject.toml`,
   `go.mod`, `Cargo.toml`, `pom.xml`; declared dependencies become versioned `Package` nodes.
@@ -69,7 +112,7 @@ through a nine-tab panel.
   ADR, and settings tabs; sidebar entry with disposal on unload.
 - **Persistence**: revision-tracked registry, serialised write queue, atomic write + fsync,
   corrupt-file quarantine, LRU graph cache.
-- **Tests**: 13 suites, 780 checks — including hostile inputs, a real-repo end-to-end index, a
+- **Tests**: 13 suites, 780 checks, including hostile inputs, a real-repo end-to-end index, a
   jsdom GUI suite that mounts the real client bundle, and a per-language performance budget.
 - **Docs and screenshots**: `README.md` with nine real panel screenshots rendered from the shipped
   client bundle (`scripts/preview.mjs` + `scripts/shots.mjs`), `docs/internals.md` for the pipeline,

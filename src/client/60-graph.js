@@ -148,7 +148,7 @@ function drawGraph(context, options) {
     context.font = '11px ui-sans-serif, system-ui, sans-serif'
     context.textBaseline = 'middle'
     context.fillStyle = labelColour
-    const labels = visibleLabels(nodes, positions, camera, width, height, showLabels ? { selected, hovered } : { selected, hovered, only: hubs })
+    const labels = visibleLabels(nodes, positions, camera, width, height, showLabels ? { selected, hovered, priority: hubs } : { selected, hovered, priority: hubs, only: hubs })
     for (const label of labels) {
       const dim = neighbours !== undefined && !neighbours.has(label.node.id)
       context.globalAlpha = dim ? GRAPH_LABEL_ALPHA.dim : GRAPH_LABEL_ALPHA.normal
@@ -236,7 +236,7 @@ function drawGraph3D(context, options) {
     context.textBaseline = 'middle'
     context.fillStyle = labelColour
     const flat = { k: 1, tx: 0, ty: 0 }
-    const labels = visibleLabels(nodes, projected, flat, width, height, view.k >= 1.05 ? { selected, hovered, cell: 84 } : { selected, hovered, cell: 84, only: hubs })
+    const labels = visibleLabels(nodes, projected, flat, width, height, view.k >= 1.05 ? { selected, hovered, cell: 84, priority: hubs } : { selected, hovered, cell: 84, priority: hubs, only: hubs })
     for (const label of labels) {
       const point = projected.get(label.node.id)
       const dim = neighbours !== undefined && !neighbours.has(label.node.id)
@@ -334,7 +334,10 @@ function GraphCanvas({ graph, selected, onSelect }) {
     const ranked = Array.from(degree.entries())
       .sort((left, right) => right[1] - left[1] || String(left[0]).localeCompare(String(right[0])))
       .slice(0, 10)
-    return new Set(ranked.map((entry) => entry[0]))
+    // A Map keeps the degree order: the busiest name gets its box placed first.
+    const rankedHubs = new Map()
+    for (const [index, entry] of ranked.entries()) rankedHubs.set(entry[0], ranked.length - index)
+    return rankedHubs
   }, [graph])
   const active = camera === null ? fitCamera(positions, size.width, size.height) : camera
   const projected = React.useMemo(
@@ -537,6 +540,7 @@ function GraphCanvas({ graph, selected, onSelect }) {
 
   const topView = () => {
     setOrbit({ yaw: 0, pitch: 0 })
+    setMode('flat')
     setCamera(fitCamera(positions, size.width, size.height))
   }
 
@@ -639,6 +643,8 @@ function GraphView({ store, state }) {
         hint: 'Index a project, then load a slice. 400 nodes is a good first look; 6,000 still moves smoothly.',
       })
       : h(Split, {
+        resizable: true,
+        storageKey: 'loom.rail.graph',
         children: [
           h(Section, { title: 'Canvas', meta: `${count(nodes.length)} nodes · layout runs once per slice` },
             h(GraphCanvas, { graph, selected, onSelect: setSelected }),

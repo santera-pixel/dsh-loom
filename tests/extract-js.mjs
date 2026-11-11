@@ -1,6 +1,6 @@
 // JavaScript/TypeScript extractor: heritage and JSX relations.
 //
-// The extractor never owns an edge — it emits `{type, target, line}` and the
+// The extractor never owns an edge, it emits `{type, target, line}` and the
 // resolver decides the source and the endpoint. These checks pin both halves:
 // the raw relation list, and the edges that survive resolution.
 

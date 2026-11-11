@@ -1,4 +1,4 @@
-// Loom host half — the indexing pipeline.
+// Loom host half, the indexing pipeline.
 //
 //   walk (40) -> extract per language (42/43/44) -> build graph (46) -> persist (30)
 //

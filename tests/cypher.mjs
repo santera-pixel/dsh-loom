@@ -244,7 +244,7 @@ eq(first, second, 'queries are deterministic')
 
 if (checker.failures.length > 0) {
   console.error(`cypher: ${checker.failures.length} failure(s)`)
-  for (const failure of checker.failures) console.error(`  ✗ ${failure.label} — ${failure.detail ?? ''}`)
+  for (const failure of checker.failures) console.error(`  ✗ ${failure.label}, ${failure.detail ?? ''}`)
   process.exit(1)
 }
 console.log(`cypher: ${checker.passed} checks passed`)

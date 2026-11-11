@@ -1,4 +1,4 @@
-# Visual direction — the engineering proposal
+# Visual direction, the engineering proposal
 
 Companion to [visual-language.md](visual-language.md), which carries the cited evidence
 (perception research, technique catalogue, library survey). This file is the *decision*
@@ -18,8 +18,8 @@ one-shot layout, no pan, no zoom, no depth, and edges at a single 0.5 opacity
 
 Two consequences follow, and they set the order of work:
 
-1. **80% of perceived quality is craft** — type scale, spacing rhythm, contrast hierarchy,
-   de-emphasis — not dimension. A 3D view on top of a flat hierarchy still looks flat.
+1. **80% of perceived quality is craft**, type scale, spacing rhythm, contrast hierarchy,
+   de-emphasis, not dimension. A 3D view on top of a flat hierarchy still looks flat.
 2. **The graph is the only view where 3D is even a candidate.** The other twelve views are
    text and numbers; their ceiling is typography and composition, not geometry.
 
@@ -34,7 +34,7 @@ Two consequences follow, and they set the order of work:
 | Electron 44.7.0 (Chromium ~140) | WebGL2 and WebGPU are both present. WebGL2 is the portable floor; WebGPU is an optional later path, never a requirement. Verified by probe, see §6.1. |
 | `prefers-reduced-motion` | Every animation has a static end state. Idle rotation is off by default. |
 
-## 3. The ladder — in payoff order
+## 3. The ladder, in payoff order
 
 Ship these in order. Each one is independently shippable and the earlier ones make the later
 ones look better.
@@ -51,7 +51,7 @@ ones look better.
    single cheapest "premium" cue in dark UI.
 4. **Motion.** Durations 120ms (state), 200ms (enter/exit), 400ms (spatial transitions);
    easing `cubic-bezier(0.2, 0, 0, 1)`. One thing moves at a time. No layout thrash while
-   the user pans — this is why the current graph deliberately has no animation loop, and
+   the user pans, this is why the current graph deliberately has no animation loop, and
    that reasoning still holds for the layout; it does not apply to camera motion.
 5. **Colour as signal.** `brand-primary` means "this is the thing you are looking at". Label
    colours encode *category*, and only for the 7 labels already mapped. States
@@ -65,13 +65,13 @@ The product is a loom; use it instead of a generic space/nebula theme.
 - **Warp** = the folder hierarchy (vertical threads, fixed). **Weft** = edges (horizontal
   passes, moving). **Threads** = edges, drawn 1px at 35% alpha, brightening to 100% only
   along the selected node's neighbours. Depth comes from fog, not from colour.
-- **Graph paper** — a 24px grid at 2–3% alpha — only in spatial views (graph, 3D). It reads
+- **Graph paper**, a 24px grid at 2–3% alpha, only in spatial views (graph, 3D). It reads
   as a work surface and costs one CSS gradient.
 - **Glow is a GPU effect or nothing.** Additive blending in the fragment shader, one pass.
   Never `filter: blur()` over hundreds of DOM nodes.
 - **Motion is camera, not layout.** The layout settles once; the camera does the performing.
 
-## 5. The 2D/3D split — the one decision that matters
+## 5. The 2D/3D split, the one decision that matters
 
 The evidence (see [visual-language.md](visual-language.md) §1) is consistent: 3D costs
 occlusion, foreshortening and label placement, and it loses to 2D on precise tasks like
@@ -102,7 +102,7 @@ renderer: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShade
 ```
 
 Two things follow, and one thing does not. Because a GPU-less run still produces a correct
-image, the screenshot pipeline can prove the 3D view works — the 3D tab can be verified
+image, the screenshot pipeline can prove the 3D view works, the 3D tab can be verified
 headlessly like every other tab, instead of only by eye. And instanced drawing is available
 even on the software path.
 
@@ -117,7 +117,7 @@ The first draft of this section specified a hand-written WebGL2 renderer. The ev
 keeping because they will be argued again:
 
 1. **WebGL is no longer guaranteed to exist.** Chromium deprecated the *automatic* SwiftShader
-   fallback — the documented advice is to expect context creation to fail and "fall back to
+   fallback, the documented advice is to expect context creation to fail and "fall back to
    other web APIs such as Canvas2D". My probe above only says WebGL2 works when I explicitly
    force `--use-angle=swiftshader`; it does not say it works on a customer VM.
 2. **The perceptual payload is in the camera, not the rasteriser.** Motion parallax (the cue
@@ -132,7 +132,7 @@ So:
   `layoutGraph` positions. Depth-sorted draw, radius scaled by `1/z`, fog by lerping toward
   `bg-base`, 1px additive-ish edges via `globalCompositeOperation = 'lighter'` at low alpha.
   No post-processing, no bloom, no particles.
-- **Layout stays the single source of truth.** 3D is a camera, never a second layout — this is
+- **Layout stays the single source of truth.** 3D is a camera, never a second layout, this is
   the one thing §1 says we must not get wrong, and it also means the 2D and 3D views can never
   disagree about where a node is.
 - **Camera**: orbit + dolly by pointer, keyboard parity (arrows orbit, +/− zoom, Tab cycles,
@@ -158,11 +158,11 @@ So:
 
 ## 8. Order of work
 
-1. Craft pass (hierarchy, surfaces, spacing) — no new components, purely CSS + the existing
+1. Craft pass (hierarchy, surfaces, spacing), no new components, purely CSS + the existing
    React tree. Measure with the existing GUI suite plus new screenshot shots.
 2. Graph 2D upgrade: canvas renderer, pan/zoom, hover, cluster hulls, neighbour highlight,
    label culling, and the 3:1 dimming floor the current 0.15 opacity fails. This is the
-   component the 2.5D camera plugs into — same data, same projection maths.
+   component the 2.5D camera plugs into, same data, same projection maths.
 3. 2.5D orbit mode: one camera over the same layout, Canvas2D, behind a "3D" toggle; the
    2D↔3D swap is a staged ~400ms transition, instant under `prefers-reduced-motion`.
 4. Composition pass on the overview and architecture tabs.

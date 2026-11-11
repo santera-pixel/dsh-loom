@@ -1,4 +1,4 @@
-// Loom host half — architecture roll-up.
+// Loom host half, architecture roll-up.
 //
 // Everything here is derived from the graph, never from a second walking pass:
 // if the UI says "42% of the code is TypeScript" that number must be the same
@@ -14,7 +14,7 @@ function fileLanguage(node) {
   return languageOf(node.name ?? '')
 }
 
-/** Roughly how many symbols a node "publishes" — used to rank hotspots. */
+/** Roughly how many symbols a node "publishes", used to rank hotspots. */
 function fanIn(graph, node) {
   return graph.incoming(node.id).filter((edge) => ['CALLS', 'CALL_REFERENCE', 'USAGE', 'IMPORTS', 'HTTP_CALLS', 'GRPC_CALLS'].includes(edge.type)).length
 }

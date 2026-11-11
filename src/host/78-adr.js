@@ -1,4 +1,4 @@
-// Loom host half — the architecture decision record for a project.
+// Loom host half, the architecture decision record for a project.
 //
 // An ADR is one JSON document per project with five conventional sections plus
 // a history of edits. It is deliberately small: it belongs to the project store

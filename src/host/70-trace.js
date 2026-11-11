@@ -1,4 +1,4 @@
-// Loom host half — change impact, path tracing and graph comparison.
+// Loom host half, change impact, path tracing and graph comparison.
 //
 // Three questions the tools answer:
 //   trace_path      "how does A reach B?"        (bounded BFS over edge types)
@@ -144,7 +144,7 @@ function parseUnifiedDiff(text) {
   return files
 }
 
-/** `git` with a sane buffer, never throws on a non-repo — returns undefined. */
+/** `git` with a sane buffer, never throws on a non-repo, returns undefined. */
 function runGit(root, args) {
   return new Promise((resolvePromise) => {
     execFile(

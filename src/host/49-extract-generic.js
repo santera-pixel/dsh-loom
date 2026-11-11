@@ -1,4 +1,4 @@
-// Loom host half — generic extractors for the brace/indent languages.
+// Loom host half, generic extractors for the brace/indent languages.
 //
 // Nine languages, one engine. A profile supplies the patterns that actually
 // differ (class keywords, function keywords, block style, import syntax); the
@@ -470,7 +470,7 @@ const JAVA_PROFILE = {
   ],
 }
 
-/** Kotlin/Swift heritage lists look like `Base(), Store` — drop the call. */
+/** Kotlin/Swift heritage lists look like `Base(), Store`, drop the call. */
 function stripCallParens(value) {
   return String(value).replace(/\([^)]*\)/g, '').trim()
 }

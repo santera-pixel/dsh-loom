@@ -66,7 +66,7 @@ const DESIGN_CSS = `
 .dsh-loom-toggle-text{display:flex;flex-direction:column;gap:1px}
 .dsh-loom-arch-row{flex-direction:column;align-items:stretch;gap:6px}
 .dsh-loom-body .dsh-loom-field{margin-bottom:0}
-/* An input inside a stacked field must not inherit the row's 220px flex basis —
+/* An input inside a stacked field must not inherit the row's 220px flex basis , 
    in a column container that basis is a height, which made the number fields
    220 px tall. */
 .dsh-loom-field .dsh-loom-input{flex:0 1 auto;width:100%;box-sizing:border-box}

@@ -303,6 +303,22 @@ function ProjectDetail({ state, store }) {
           ),
         )
       : null,
+    // An extractor that threw still leaves a File node behind. Say which files,
+    // or the graph quietly looks thinner than the repository is.
+    Array.isArray(project.extractorErrors) && project.extractorErrors.length > 0
+      ? h(
+          'details',
+          { className: 'dsh-loom-skipped' },
+          h('summary', null, `${count(project.extractorErrors.length)} file${project.extractorErrors.length === 1 ? '' : 's'} could not be parsed: the file node is there, its symbols are not`),
+          h(
+            'ul',
+            { className: 'dsh-loom-root-notes' },
+            project.extractorErrors.slice(0, 20).map((entry) =>
+              h('li', { key: `${entry.file}:${entry.error}`, title: String(entry.error) }, h('code', null, entry.file), ` ${String(entry.error).slice(0, 120)}`),
+            ),
+          ),
+        )
+      : null,
     ),
     h(Split, {
       aside: h(Section, { title: 'Languages', meta: `${Object.keys(project.languages || {}).length}` },

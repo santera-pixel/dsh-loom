@@ -1,4 +1,4 @@
-// Loom host half — shared imports.
+// Loom host half, shared imports.
 //
 // Every part of src/host/ is concatenated (in filename order) into a single ES
 // module, so the import statements must stay in this first part. Nothing here

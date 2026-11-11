@@ -69,7 +69,7 @@ Produced by the extractors and the resolver today:
 | `MENTIONS` | a code span in a document names a symbol |
 | `HANDLES`, `SPAWNS`, `CONFIGURES`, `INFRA_MAPS`, `CONNECTS_TO`, `DEPLOYS`, `DEPENDS_ON` | infrastructure wiring |
 
-Reserved vocabulary — declared in the schema, valid in `query_graph` and in trace modes, but **not
+Reserved vocabulary, declared in the schema, valid in `query_graph` and in trace modes, but **not
 emitted by any extractor yet**: `OVERRIDE`, `RAISES`, `THROWS`, `WRITES`, `DATA_FLOWS`,
 `HTTP_CALLS`, `GRPC_CALLS`, `ASYNC_CALLS`, `EMITS`, `LISTENS_ON`, `TESTS`, `TESTS_FILE`,
 `SIMILAR_TO`, `SEMANTICALLY_RELATED`, `FILE_CHANGES_WITH`, `HAS_BRANCH`. The vocabulary is kept for
@@ -94,17 +94,17 @@ Every node has a stable id derived from its qualified name:
 | --- | --- | --- | --- | --- |
 | JavaScript, TypeScript (JSX/TSX) | functions, classes, methods, arrow/const functions, fields | ESM + CJS + re-exports, dynamic `import()` | identifier calls, member calls, `new` | `INHERITS`, `IMPLEMENTS`, `USAGE` (JSX components) |
 | Python | functions, classes, methods, module-level constants | `import`, `from … import` | calls | inheritance |
-| Go | functions, methods (receiver), structs, interfaces | single + grouped imports | calls | — |
+| Go | functions, methods (receiver), structs, interfaces | single + grouped imports | calls |, |
 | Rust | functions, structs, enums, traits, mods, impl methods | `use` | calls | `IMPLEMENTS` (`impl X for Y`), trait bounds |
 | Java, Kotlin, C# | classes, records, interfaces, enums, methods | package/using/import | calls | `INHERITS`, `IMPLEMENTS` |
-| C, C++ | functions, structs, classes, enums, typedefs | `#include` (quoted → file) | calls | — |
+| C, C++ | functions, structs, classes, enums, typedefs | `#include` (quoted → file) | calls |, |
 | PHP | classes, interfaces, traits, functions, methods | `use`, `require` | calls | `INHERITS`, `IMPLEMENTS` |
-| Ruby | classes, modules, methods | `require` | calls | — |
+| Ruby | classes, modules, methods | `require` | calls |, |
 | Swift | classes, structs, protocols, enums, functions | `import` | calls | `INHERITS` |
 
 The generic engine (`src/host/49-extract-generic.js`) drives the C-family, JVM, PHP, Ruby and Swift
 profiles from a declarative table (block style `brace`/`indent`/`keyword`, type rules, function
-rules, import rules, relation rules) and is where most of the regex risk lives — see
+rules, import rules, relation rules) and is where most of the regex risk lives, see
 [Performance](#performance).
 
 ### Documents
@@ -126,7 +126,7 @@ comments, Helm `{{ … }}` stripped, line numbers preserved) and extractors for:
 | compose | `Process service/<name>`, `Image`, `EnvVar`, `Resource port/<n>`, `Resource volume/<src>` | `DEPENDS_ON`, `INFRA_MAPS`, `CONFIGURES` |
 | Kubernetes (any `*.yml` with `apiVersion`+`kind`) | workload → `Process <Kind>/<name>`, Service/Ingress → `Route`, ConfigMap/Secret/other → `Resource`, `Image` per container | `HANDLES` (selector match, ingress → service), `CONFIGURES`, `DEPLOYS` |
 | Kustomize | `Resource kustomization/<file>`, `Resource resource/<path>` | `INFRA_MAPS` |
-| Helm | `Chart chart/<name>` | — |
+| Helm | `Chart chart/<name>` |, |
 | Terraform / HCL | `Resource <type>.<name>`, `Resource data.<type>.<name>`, `Resource module.<name>` with `props {provider, type, shortName}` | `DEPENDS_ON` (explicit + identifier references) |
 | Makefile | `Process make/<target>` with the recipe in props | `DEPENDS_ON` (prerequisites, `$(MAKE) x`) |
 | GitHub Actions, GitLab CI | `Process job/<id>`, `Resource action/<uses>` | `DEPENDS_ON` (`needs`, `dependencies`), `CONFIGURES` |
@@ -144,16 +144,16 @@ version }`, so a later bare `import` merges into the declared node instead of dr
 
 For each file, in this order:
 
-1. **Folders** — `CONTAINS_FOLDER` edges from the directory tree.
-2. **Files** — a `File` node per indexed path; `Module` nodes where an extractor provides one.
-3. **Symbols** — `DEFINES` from the file, `DEFINES_METHOD` from the enclosing class/interface/enum.
-4. **Manifest packages** — declared `Package` nodes and their `IMPORTS` edges.
-5. **Imports** — relative specifiers resolve through a candidate list (bare path, then the
+1. **Folders**, `CONTAINS_FOLDER` edges from the directory tree.
+2. **Files**, a `File` node per indexed path; `Module` nodes where an extractor provides one.
+3. **Symbols**, `DEFINES` from the file, `DEFINES_METHOD` from the enclosing class/interface/enum.
+4. **Manifest packages**, declared `Package` nodes and their `IMPORTS` edges.
+5. **Imports**, relative specifiers resolve through a candidate list (bare path, then the
    resolvable extensions, then index files, case-insensitive fallback). Bare specifiers try the
    `paths` aliases first, then a `Package` node with `props { external, builtin }`.
-6. **Calls** — attributed to the deepest enclosing symbol at that line (`enclosingSymbol`), else to
+6. **Calls**, attributed to the deepest enclosing symbol at that line (`enclosingSymbol`), else to
    the `File` node.
-7. **Relations** — an explicit `relation.from` owner wins, else the enclosing symbol, else the file.
+7. **Relations**, an explicit `relation.from` owner wins, else the enclosing symbol, else the file.
    The target resolves local-first (same file), then `resolveSymbolByName`, which requires **exactly
    one** declaration match and ignores containers (`Project`, `Folder`, `File`, `Package`). Anything
    else is recorded in `report.unresolvedRelations` and dropped (capped at 500 per file).
@@ -193,7 +193,7 @@ projects/<id>/*.corrupt-<ts>  quarantined payloads that failed to parse
 ```
 
 Writes go through a serialised queue; the file is written to a temporary name, fsynced, and
-renamed, so a crash leaves either the old or the new graph — never a half-written one. A file that
+renamed, so a crash leaves either the old or the new graph, never a half-written one. A file that
 fails to parse is quarantined (renamed aside) instead of being deleted. Graphs are cached in memory
 with an LRU bound so repeated queries do not re-read JSON.
 
@@ -243,7 +243,7 @@ with vendored tree-sitter grammars:
 That total was **316.9 s** before the fix described below, and 19.2 s after the first pass.
 
 The interesting failure: one 1 MB vendored `parser.c` took 28.7 s, and a CPU profile put 97 % of the
-time in a single RegExp — `^[ \t]*(?:template\s*<[^>]*>\s*)?[\w:<>,*& \t]+?\b(\w+)\s*\([^;{}]*\)…`,
+time in a single RegExp, `^[ \t]*(?:template\s*<[^>]*>\s*)?[\w:<>,*& \t]+?\b(\w+)\s*\([^;{}]*\)…`,
 whose lazy prefix combined with a newline-crossing class backtracks catastrophically. Two changes
 fixed it:
 

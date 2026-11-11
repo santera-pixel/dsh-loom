@@ -1,9 +1,9 @@
-// Loom host half — a read-only openCypher subset.
+// Loom host half, a read-only openCypher subset.
 //
 // The point is not to be a database: it is to let an agent ask structural
 // questions ("which functions in the auth module call into the billing
 // package?") without learning a bespoke query language. Anything outside the
-// subset fails loudly with `unsupported Cypher: …` — silently returning an
+// subset fails loudly with `unsupported Cypher: …`, silently returning an
 // empty result would be a worse lie than an error.
 
 /** Grammar keywords we understand. Anything else with a statement role is refused. */
@@ -157,7 +157,7 @@ class CypherParser {
 
   parse() {
     // Refuse statement-level clauses before anything else can look like an
-    // identifier — `UNWIND x AS y` must fail as "unsupported", not as a parse
+    // identifier, `UNWIND x AS y` must fail as "unsupported", not as a parse
     // error three tokens later.
     this.tokens.forEach((token, position) => {
       const word = token.type === 'keyword' ? token.upper : token.type === 'ident' ? token.value.toUpperCase() : ''

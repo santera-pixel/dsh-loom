@@ -64,6 +64,9 @@ try {
       checker.check('the loop is named, not just skipped', loop !== undefined && loop.includes('points back into'), String(loop))
       checker.check('the loop does not duplicate the file it points at', project.files === 1, `files=${project.files}`)
       checker.check('the loop finishes quickly', result.elapsed < 20000, `${result.elapsed} ms`)
+      const preview = await get(`/dsh-loom/projects/inspect?root=${encodeURIComponent(root)}`)
+      const previewNotes = Array.isArray(preview.json.warnings) ? preview.json.warnings.join(' | ') : ''
+      checker.check('the preview warns about the symlink before indexing', /symlink/.test(previewNotes), previewNotes)
     } else {
       checker.check('junction creation is available on this host', false, 'mklink /J failed')
     }

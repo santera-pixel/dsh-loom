@@ -1,4 +1,4 @@
-// Loom host half — extractor registry.
+// Loom host half, extractor registry.
 //
 // Two lookup tables keep the indexer language-agnostic. Filename-driven
 // extractors (Dockerfile, compose, CI, manifests) are consulted first because

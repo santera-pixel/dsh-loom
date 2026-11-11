@@ -21,6 +21,9 @@ const PROJECT = {
   symbols: 9,
   languages: { javascript: 2, markdown: 1 },
   lastIndexedAt: NOW - 60_000,
+  // A file whose extractor threw keeps its File node and loses its symbols;
+  // the project detail has to say so instead of looking merely thin.
+  extractorErrors: [{ file: 'src/deep/broken.js', error: 'Unexpected token at line 42' }],
 }
 
 
@@ -290,6 +293,7 @@ try {
   checker.check('overview lists the indexed project', text().includes('demo'))
   checker.check('overview shows node totals', text().includes('12'))
 checker.check('overview renders per-file counts from stats.topFiles', text().includes('4 nodes'))
+checker.check('overview names files whose extractor threw', text().includes('could not be parsed') && text().includes('src/deep/broken.js'))
 
 // Index form: preview before commit, refusal keeps it open, Cancel never submits.
 {
@@ -443,6 +447,18 @@ checker.check('overview renders per-file counts from stats.topFiles', text().inc
       if (flat) flat.click()
       await flush(8)
       checker.check('2D restores the flat camera', canvas.dataset.view === 'flat' && canvas.dataset.orbit === '0.00,0.00', `${canvas.dataset.view} ${canvas.dataset.orbit}`)
+      // Orbit again, then use Top: it must land on the flat painter, not on a
+      // top-down orbit frame, or "Top" and the 2D tab would disagree.
+      const orbitAgain = Array.from(container.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === '3D')
+      if (orbitAgain) orbitAgain.click()
+      await flush(8)
+      const top = Array.from(container.querySelectorAll('button.dsh-loom-graph-tool')).find((element) => (element.textContent || '') === 'Top')
+      checker.check('the oblique view offers Top', top !== undefined)
+      if (top) top.click()
+      await flush(8)
+      checker.check('Top returns to the flat painter', canvas.dataset.view === 'flat' && canvas.dataset.orbit === '0.00,0.00', `${canvas.dataset.view} ${canvas.dataset.orbit}`)
+      const graphHandle = container.querySelector('.dsh-loom-split-handle')
+      checker.check('the graph inspector rail is resizable', graphHandle !== null)
     }
 
     // Refit so every node is inside the viewport, then take the most recent
