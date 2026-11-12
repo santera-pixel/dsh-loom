@@ -1,60 +1,82 @@
 # Loom panel: design direction
 
-This file is the direction the panel is built against. `docs/CONTRACTS.md` §9
-holds the rules the tests enforce; this file holds the reasons behind them.
+This is the direction the panel is built against. `docs/CONTRACTS.md` §9 holds
+the rules; this file holds the reasons behind them.
+
+## What it is
+
+One **board**, not a tab strip. The repository's graph is the subject, so the
+graph is the front page: a real WebGL2 point cloud of the indexed nodes, ringed
+by the numbers that give it meaning, with the working tools in a drawer behind
+one button. The reference is a piece of instrument software — dark surface,
+hairline rules, per-channel accents, tabular numerals, micro-labels in wide
+tracking — not a settings page.
+
+Three columns, one hero:
+
+```
+projects rail │            memory sphere            │ totals
+              │                                     │ largest files
+add project   │      nodes · edges · labels         │ languages
+index run     ├─────────────────────────────────────┤ health
+memory        │ graph │ label mix │ architecture   │
+edge types    │ terminal          │                 │
+```
+
+The board is the map; the drawer is the microscope.
 
 ## Design read
 
-Reading this as: a developer tool panel inside the DeepSeek Harness sidebar, for
-someone who is already looking at code, in a quiet instrument language, dial
-ENERGY 1 / RHYTHM 2 / MOTION 1.
+A developer tool that someone keeps open beside their code, in a reference
+instrument language: **ENERGY 2 / RHYTHM 3 / MOTION 2**.
 
-- **ENERGY 1.** The panel sits next to the work, not in front of it. It never
-  competes with the editor for attention: no gradients, no glow, no entrance
-  animation, one accent used only where the eye must land.
-- **RHYTHM 2.** Tabs differ because their content differs (a sphere on Overview,
-  a canvas on Graph, a form on Settings), but they share one page grammar: an
-  eyebrow, a title, a meta line, then sections. Uniformity is the default; the
-  break is the hero.
-- **MOTION 1.** Motion exists to explain a state change (a run bar filling, a
-  rail resizing, a palette opening), never to decorate. Everything collapses to
-  1 ms under `prefers-reduced-motion`.
+- **ENERGY 2.** The panel is allowed to look like an instrument: a dark field,
+  a glowing sphere, two accent families (magenta for the subject, cyan for the
+  edges). It still does not compete with the editor: no full-bleed animation, no
+  background video, no accent on body text.
+- **RHYTHM 3.** Panels are the rhythm: same head (square chip, tracked title,
+  count on the right), same body inset, same 12 px gutter. The break is the
+  sphere, and only the sphere.
+- **MOTION 2.** The sphere drifts and pulses because it is the subject of the
+  panel, not because motion is decoration; everything else moves only to explain
+  a state change. All of it collapses under `prefers-reduced-motion`.
 
 ## Identity motif
 
-The graph is the product, so the graph is the motif: dots and edges, a sphere of
-nodes on Overview, the same nodes as a camera on Graph, and monospace only where
-the content is an identifier (paths, qualified names, counts). The panel should
-be recognisable from a screenshot of the Overview hero alone.
+Points and edges. The sphere is the same data as the Graph card and the Label
+mix bars, seen at three zooms. Sticky tags float over the sphere in uppercase
+mono, and the two orbit rings are the only decorative geometry in the panel.
 
 ## One-line reasons
 
-- **Colour:** the fourteen `--dsw-alias-*` tokens, because the panel must look
-  native in both the light and dark harness themes and a private palette would
-  drift from them.
-- **Type scale:** five sizes (19/14/13/12/11), because a panel has exactly five
-  jobs: page title, section title, body, secondary, and metadata.
-- **Spacing:** a 4/8/12/16/24/32 rhythm, because uniform spacing is what makes a
-  dense tool scannable.
-- **Radius:** 8 px for surfaces, 6 px for controls, 999 px only for status
-  badges, because radius is a hierarchy cue, not a style.
-- **Cards:** only where a thing is a discrete object (a project, a stat group),
-  because wrapping every row in a card is the template look.
-- **Icons:** a small inline set (search, graph, layers, file, warning), because
-  each one names a tab or a state and nothing else needs an icon.
-- **Monospace:** only for identifiers and counts, because proportional text
-  reads better for prose and mono reads better for paths.
-- **Dark first:** the panel inherits the harness theme rather than choosing one,
-  because a dev tool that fights its host looks broken.
-- **The hero:** the real graph on a sphere, because the product's claim is "your
-  repository as a graph" and a screenshot of a table does not make that claim.
-- **Skeletons over spinners:** a skeleton shows the shape of what is coming,
-  which is the information a waiting user actually wants.
+- **Palette:** a fixed dark instrument scale (`--ink`, `--ink-2`, `--ink-3`,
+  `--panel`, `--line`) plus one accent per channel (magenta = subject, cyan =
+  connections, violet = composition, green = healthy, amber = caution). Surfaces
+  start from the host's `--dsw-alias-bg-base`, so the board still sits inside the
+  shell. **Cost:** the board is dark-only; a light host theme gets a dark panel.
+  That is a deliberate trade for the reference look and is stated in
+  `CONTRACTS.md` §7.
+- **Type:** two families only — the UI face for prose, a mono face for every
+  identifier, count, label and unit. Mono at 9–10 px with `letter-spacing` is the
+  instrument voice; using it for body copy would be a costume.
+- **Numerals:** `font-variant-numeric: tabular-nums` everywhere, because columns
+  of counts that jitter look broken.
+- **Hairlines, not cards:** panels are separated by 1 px rules and a barely
+  lighter surface, not by drop shadows. Two shadows exist in the whole panel,
+  both for overlays (the drawer scrim and the toast).
+- **Radius:** 4 px for panels, 3 px for controls, 999 px only for pills. Small
+  radius is what makes the board read as dense software.
+- **Accents are data:** a node kind owns its colour (function = magenta,
+  file = cyan, class = violet…), so the same colour means the same thing in the
+  sphere, the label mix and the architecture card.
+- **The sphere is real:** positions come from the indexed graph, projection is
+  shared between the shader and hit testing, and the Canvas2D path draws the same
+  geometry. A screenshot of a table would not make the product's claim.
 
 ## What the panel deliberately does not have
 
-- No logo, avatar, or illustration: none was requested, and a generated one
-  would be a fabricated asset.
-- No marketing copy, testimonials, or statistics that are not in the payload.
-- No theme toggle: the host owns the theme, and the panel follows it.
-- No onboarding tour: the empty states say what to do next.
+- No logo or illustration: the wordmark is type, the sphere is data.
+- No marketing copy, testimonials, or numbers that are not in the payload.
+- No theme switcher: the board is its own dark instrument, and it says so.
+- No onboarding tour: the empty states say what to do next, and the add-project
+  panel previews a folder before anything is indexed.

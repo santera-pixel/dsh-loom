@@ -2,10 +2,10 @@
 
 Loom is a native harness plugin (host half + React panel) that builds a persistent, queryable
 code-intelligence graph from a repository and hands it to the agent as **17 tools**, with a
-Lens-style panel for humans. No external binaries, no sidecar, no MCP bridge: it runs inside the
+board-style panel for humans. No external binaries, no sidecar, no MCP bridge: it runs inside the
 harness process, stores its index under `$DSH_HOME/dsh-loom`, and adds one sidebar entry.
 
-![Loom overview](docs/media/overview.png)
+![The Loom board: projects, memory sphere, totals and the card row](docs/media/board.png)
 
 ```
   repository ──▶ walker ──▶ extractors ──▶ resolver ──▶ graph ──▶ tools (agent)
@@ -33,19 +33,17 @@ harness process, stores its index under `$DSH_HOME/dsh-loom`, and adds one sideb
 
 ## Screenshots
 
-All nine tabs, rendered from the real client bundle against a real index of this repository
-(`scripts/preview.mjs` + `scripts/shots.mjs`).
+Rendered from the real client bundle against a real index of this repository
+(`scripts/preview.mjs` + `scripts/shots.mjs`), no mockups.
+
+![The board: projects rail, memory sphere, totals and the card row](docs/media/board.png)
 
 | | |
 | --- | --- |
-| **Search**: ranked hits, score, source window | **Outline**: symbols of one file in order |
-| ![Search](docs/media/search.png) | ![Outline](docs/media/outline.png) |
-| **Trace**: every hop with its edge type | **Architecture**: languages, packages, hotspots |
-| ![Trace](docs/media/trace.png) | ![Architecture](docs/media/architecture.png) |
-| **Graph**: force layout, click to inspect | **Schema**: labels, edges, Cypher console |
-| ![Graph](docs/media/graph.png) | ![Schema](docs/media/schema.png) |
-| **ADR**: six-section decision record | **Settings**: excludes, budgets, toggles |
-| ![ADR](docs/media/adr.png) | ![Settings](docs/media/settings.png) |
+| **Wide**: the three-column board at 1600 px | **Narrow**: one column under 900 px |
+| ![Wide board](docs/media/board-wide.png) | ![Narrow board](docs/media/board-narrow.png) |
+| **Inspect**: a node on the sphere, its source and fields | **Dossier**: Trace over the real graph |
+| ![Node inspector](docs/media/board-inspect.png) | ![Dossier drawer](docs/media/board-dossier.png) |
 
 ## Install
 
@@ -84,17 +82,19 @@ have to re-query to use the answer.
 
 ## The panel
 
-Nine tabs, all live over the HTTP routes below:
+One board, one drawer. No tab strip:
 
-- **Overview**: projects, index form with progress/cancel, languages, largest files.
-- **Search**: ranked hits with score rationale; selecting a hit shows its source window.
-- **Outline**: symbols of a file in source order.
-- **Trace**: from/to, mode, direction, depth; renders each hop with its edge type.
-- **Architecture**: language mix, packages, hotspots, strongly-connected clusters, entry points, routes.
-- **Graph**: a deterministic force layout of up to a few hundred nodes, click to inspect.
-- **Schema**: label/edge counts and a read-only Cypher console with a result table.
-- **ADR**: the six-section decision record with save history.
-- **Settings**: excludes, budgets, hidden/test toggles, auto-index.
+- **Memory sphere**: the indexed graph as a WebGL2 point cloud — drag to orbit, wheel to zoom,
+  click a node to inspect it; Canvas2D and plain-text fallbacks when WebGL2 is unavailable.
+  The core pulses and the shell drifts until you take control, and both stop under
+  `prefers-reduced-motion`.
+- **Projects rail**: projects, add-project (a folder is previewed before anything is indexed),
+  index run states, the memory pipeline and the edge-type census.
+- **Cards**: graph mini-map, label mix, architecture summary, and a terminal that searches the
+  graph and opens a hit's source.
+- **Totals, languages, health**: every number is derived from the payload; health lists the walker
+  skips and unresolved imports instead of hiding them.
+- **Dossier** (top bar): Trace, Outline, Schema, ADR and Settings, over the same store.
 
 ## HTTP surface
 
@@ -141,7 +141,7 @@ The earlier 316 s on the same checkout was a regex backtracking bug in the C/C++
 node build.mjs              # concatenate src/host/*.js and src/client/*.js into lib/
 node tests/run.mjs          # every suite (13 suites, 780 checks)
 node scripts/preview.mjs .  # capture real route payloads into docs/preview/
-node scripts/shots.mjs      # render the nine tabs into docs/media/ (needs a Chromium)
+node scripts/shots.mjs      # render the board scenes into docs/media/ (needs a Chromium)
 ```
 
 `src/host` parts concatenate in filename order into one module; only the first and last part

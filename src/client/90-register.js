@@ -1,10 +1,9 @@
-// Loom client half â€” slot registration and lifecycle.
+// Loom client — slot registration and lifecycle.
 //
 // The panel takes the harness main area and a sidebar entry; both are disposed
 // together with the injected stylesheet when the plugin unloads.
 
-/** Sidebar glyph. */
-function LoomIcon({ size }) {
+function LoomGlyph({ size }) {
   return h(Icon, { name: 'loom', size: size || 16 })
 }
 
@@ -27,45 +26,38 @@ class PanelBoundary extends React.Component {
     if (this.state.error === null) return this.props.children
     return h(
       'div',
-      { className: 'dsh-loom-empty', style: { height: '100%' } },
-      h(Icon, { name: 'warning', size: 22, className: 'dsh-loom-empty-icon' }),
-      h('div', { className: 'dsh-loom-empty-title' }, 'Loom hit an error'),
-      h('div', { className: 'dsh-loom-empty-hint' }, String((this.state.error && this.state.error.message) || this.state.error)),
+      { className: 'loom' },
       h(
-        'button',
-        { type: 'button', className: 'dsh-loom-btn is-primary', onClick: () => this.setState({ error: null }) },
-        'Try again',
+        'div',
+        { className: 'loom-boot' },
+        h('b', null, 'LOOM'),
+        h('span', null, 'the panel hit an error'),
+        h(ErrorNote, null, String((this.state.error && this.state.error.message) || this.state.error)),
+        h(Button, { kind: 'primary', onClick: () => this.setState({ error: null }) }, 'Try again'),
       ),
     )
   }
 }
 
-/** Panel root: full-height column, boundary around the app. */
-function LoomPanel({ store }) {
+function LoomPanel() {
   return h(
     'div',
-    {
-      className: 'dsh-loom-panel',
-      style: { height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' },
-    },
-    h(PanelBoundary, null, h(App, { store })),
+    { className: 'loom-root', style: { height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' } },
+    h(PanelBoundary, null, h(App)),
   )
 }
 
 function apply(ctx) {
-  const store = createStore()
   const disposers = []
-
   const insertStyle = () => {
     const element = document.createElement('style')
     element.setAttribute('data-plugin', PANEL_ID)
-    element.textContent = BASE_CSS + VIEW_CSS + DESIGN_CSS + SHELL_CSS + HERO_CSS
+    element.textContent = LOOM_CSS
     document.head.appendChild(element)
     return () => {
       if (element.parentNode) element.parentNode.removeChild(element)
     }
   }
-
   try {
     disposers.push(insertStyle())
   } catch (error) {
@@ -78,20 +70,17 @@ function apply(ctx) {
     return
   }
 
-  const Panel = () => h(LoomPanel, { store })
-
+  const registerMain = () => slots.register({ name: 'main', key: PANEL_ID }, LoomPanel)
   try {
-    disposers.push(slots.inject('main', () => slots.register({ name: 'main', key: PANEL_ID }, Panel)))
+    disposers.push(slots.inject('main', registerMain))
     disposers.push(
       slots.inject('sidebar.panellist', () =>
-        slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: PANEL_ORDER, label: () => 'Loom' }, LoomIcon),
+        slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: PANEL_ORDER, label: () => 'Loom' }, LoomGlyph),
       ),
     )
   } catch (error) {
     console.error('[dsh-loom] slot registration failed', error)
   }
-
-  void store.boot()
 
   ctx.effect(() => () => {
     for (const dispose of disposers.splice(0)) {
@@ -101,6 +90,5 @@ function apply(ctx) {
         console.error('[dsh-loom] dispose failed', error)
       }
     }
-    store.dispose()
   }, 'dsh-loom: client')
 }

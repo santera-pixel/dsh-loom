@@ -17,10 +17,10 @@ not be backed were cut before release, not softened.
 - **Claim.** A root is inspected before it is committed: the form shows the file
   count, the language mix, a sample of paths and any warnings, and refuses to
   submit a root that cannot be indexed.
-- **Evidence.** `GET /dsh-loom/projects/inspect?root=…` (`src/host/85-routes.js`),
-  `inspectRoot()` in `src/host/40-walk.js`, `RootPreview` in
-  `src/client/20-overview.js`, `tests/index-flow.mjs` (inspect is side-effect
-  free: two `/status` reads around it are identical).
+- **Evidence.** `POST /dsh-loom/projects/inspect` (`describeRoot()` in
+  `src/host/85-routes.js`, `inspectRoot()` in `src/host/40-walk.js`), the
+  add-project panel in `src/client/50-rail.js`, `tests/index-flow.mjs` (inspect
+  is side-effect free: two `/status` reads around it are identical).
 - **Claim.** A refusal names the path, the reason and the fix.
 - **Evidence.** `tests/index-flow.mjs` asserts each message contains the path and
   a hint (`use the full path, for example C:\work\src`, `check the folder name,
@@ -52,75 +52,76 @@ not be backed were cut before release, not softened.
   persisted with the project and shown in the panel.
 - **Evidence.** `normalizeProjectEntry()` in `src/host/30-store.js` copies
   `skipped`, `extractorErrors`, `warnings` and `truncated`; `publicProject()`
-  returns them; `ProjectDetail` in `src/client/20-overview.js` lists the warnings,
-  a collapsible "N entries left out of this index" with a reason per file, and a
-  collapsible list of files whose extractor threw (the file node stays, the
-  symbols do not). `tests/battle.mjs` asserts the counts survive the save.
+  returns them; the board's Health card (`src/client/50-rail.js`) lists every
+  warning with its count, and the Graph card says `truncated` when the slice was
+  cut. `tests/battle.mjs` asserts the counts survive the save.
 
-## 4. The panel is a shell, not a page of tabs
+## 4. One board, one drawer
 
-- **Claim.** The top bar shows the project name, root, node/edge counts and
-  freshness, and switches projects without losing the current tab.
-- **Claim.** `Ctrl`/`Cmd`+`K` opens a command palette over tabs, projects and
-  actions; arrows move, `Enter` runs, `Escape` closes and returns focus.
-- **Claim.** `1`–`9` switch tabs, except while typing in a field.
-- **Claim.** List and detail panes load as skeletons, so a slow fetch shows the
-  shape of what is coming instead of a spinning circle.
-- **Claim.** Every inspector rail is resizable and its width survives a reload
-  within the session: the search source, trace paths, architecture routes, ADR
-  history and graph inspector. The Overview rail is a language summary, not an
-  inspector, and does not take a handle.
-- **Evidence.** `tests/gui.mjs` (100 checks) drives all of the above through the
-  real client bundle in jsdom, including the switcher's mid-switch skeleton, the
-  run-progress bar's `aria-label`, the palette's filter and focus restore, and
-  `sessionStorage['loom.rail.width']`.
+- **Claim.** The panel is a single board, not a page of tabs: a projects rail, the
+  memory sphere, a totals/languages/health column, and a row of cards (graph,
+  label mix, architecture, terminal, memory, edge types). The working tools live
+  in a drawer opened from the top bar and closed with `Escape`.
+- **Claim.** Every number on the board is derived from the payload — counts from
+  the project row, label and edge mixes from `stats`, architecture chips from the
+  architecture route, health from the warnings above. Nothing is hard-coded.
+- **Claim.** The board is responsive without a second design: three columns above
+  1280 px, two at 900–1280, one under 900, with the rail and side column stacking.
+- **Evidence.** `src/client/60-app.js` (shell), `40-panels.js`, `50-rail.js`,
+  `70-dossier.js`; `tests/gui.mjs` (43 checks) drives the board, the cards, the
+  drawer's five panels and the terminal through the real bundle in jsdom;
+  `docs/media/board.png`, `board-wide.png`, `board-narrow.png`.
 
-## 5. Overview leads with the graph
+## 5. The board leads with the graph
 
-- **Claim.** The Overview hero is the project's real graph on a sphere: the
-  loaded slice (600 nodes by default, and the sphere says so), with the five
-  files holding the most symbols labelled, and a rail derived from the payload
-  (density, languages, hotspots, largest file by symbol count, freshness), no
-  invented numbers.
-- **Evidence.** `src/client/22-hero.js`; `tests/visual.mjs` (74 checks) asserts
-  every number the rail shows exists in the payload, the sphere is unit-length
-  and deterministic, and the projection is identity at yaw/pitch 0.
-- **Claim.** It renders on Canvas2D with the device pixel ratio capped at 2,
-  draws once under `prefers-reduced-motion`, and falls back to a static SVG when
-  no 2D context exists.
-- **Evidence.** `tests/visual.mjs`; `docs/media/overview.png`.
+- **Claim.** The hero is the indexed slice as a real WebGL2 point cloud: a
+  Fibonacci shell of up to 2,200 nodes coloured by kind, a sparse additive edge
+  lattice, an additive core whose brightness pulses, and a slow drift that stops
+  when you drag or when the OS asks for reduced motion.
+- **Claim.** Drag orbits, the wheel zooms, and clicking a point selects the node:
+  the shader and the CPU projection share `HERO_FIT`, so the hit test lands on
+  the point under the cursor. Sticky tags name the busiest nodes.
+- **Claim.** Without WebGL2 the same geometry is drawn on Canvas2D; without a 2D
+  context the hero degrades to text and the rest of the board is unaffected.
+- **Evidence.** `src/client/20-gl.js` + `30-hero.js`; `tests/board.mjs` (31
+  checks) proves the shell is unit-length and deterministic, the rotation matrix
+  is orthonormal, the projection matches the shader's fit constant, and the payload
+  caps itself; `tests/gui.mjs` asserts the canvas reports `webgl2`, `canvas2d`
+  or `text`; `docs/media/board.png`, `board-inspect.png`.
 
-## 6. The graph is a camera
+## 6. The drawer keeps the tools without a tab strip
 
-- **Claim.** Fit-on-load frames any node count; the wheel zooms at the cursor;
-  dragging pans; clicking a node inspects it; arrows, `+`, `−`, `0` and `T` work
-  from the keyboard; the zoom percentage is shown and `Fit` resets the view.
-- **Claim.** A label is dropped when its box would touch a box already placed,
-  so names do not overlap; selected, hovered and then the ten highest-degree
-  nodes get their boxes first.
-- **Claim.** 6,000 nodes stay usable: the slice lays out in about 0.7 s and a
-  frame costs about 3 ms of canvas commands (19 ms with rasterisation in
-  Chromium).
-- **Evidence.** `tests/visual.mjs` (fit, zoom anchor, box collision, a
-  6,000-node layout budget of 1,500 ms against a measured 0.6-0.7 s),
-  `tests/gui.mjs` (canvas, tools, click-to-inspect), `scripts/bench-graph.mjs`
-  (frame times, 51.5 fps for 6,000 nodes at a 1400x880 canvas).
+- **Claim.** Trace, Outline, Schema, ADR and Settings stay reachable from the
+  board in one drawer, over the same store, with the board still visible behind
+  a scrim.
+- **Claim.** Trace pre-fills the selected node's qualified name and reads the
+  form at submit, so injected or pasted text works; a failing query shows its
+  error in the drawer instead of blanking it.
+- **Evidence.** `src/client/70-dossier.js`; `tests/gui.mjs` types a symbol,
+  traces it and asserts a path renders, then opens each of the other panels;
+  `docs/media/board-dossier.png`.
 
-## 7. A second view, not a second renderer
+## 7. Motion explains state
 
-- **Claim.** The 2.5D view orbits with drag and arrow keys, fades with depth and
-  occludes far edges; `Top` returns to the 2D tab: it zeroes the orbit, fits the
-  camera and switches back to the flat painter, so the canvas is the 2D view.
-- **Evidence.** `projectGraph()` in `src/client/58-graph-math.js` is the identity
-  at yaw/pitch 0; `tests/visual.mjs` asserts that identity; `docs/media/graph-3d.png`.
+- **Claim.** The sphere drifts and pulses because it is the subject of the panel;
+  everything else moves only to explain a state change. No transition animates a
+  layout property, and every duration stays under 900 ms.
+- **Claim.** `prefers-reduced-motion: reduce` stops the drift and the pulse and
+  collapses transitions to 1 ms; the sphere is still orbitable.
+- **Evidence.** `tests/board.mjs` scans every `transition:` line for layout
+  properties and every `ms` value, and asserts the reduced-motion rule exists;
+  `src/client/20-gl.js` reads `matchMedia('(prefers-reduced-motion: reduce)')`.
 
-## 8. Motion is a token, not a habit
+## 8. The palette is deliberate and measured
 
-- **Claim.** Every transition uses the motion tokens, animates only transform and
-  opacity, and collapses to 1 ms under `prefers-reduced-motion`.
-- **Evidence.** `tests/visual.mjs` scans every `transition:` line for
-  `var(--loom-dur-fast)` and `var(--loom-ease)` and rejects any other animated
-  property.
+- **Claim.** The board is a fixed dark instrument: three ink steps on near-black
+  surfaces plus one accent per channel. It is dark-only by design, and a light
+  host theme gets a dark panel — the cost is stated in `DESIGN.md`.
+- **Claim.** Every ink and accent clears 4.5:1 on every surface: ink 16.5:1,
+  secondary 7.5:1, metadata 4.7:1 at worst, accents 5.3–12.9:1.
+- **Evidence.** `tests/board.mjs` parses the palette out of `src/client/05-tokens.js`,
+  computes WCAG contrast against `--panel`, and fails below 4.5:1 or if the three
+  ink steps stop being distinct.
 
 ## 9. The store cannot be talked into leaving its directory
 

@@ -27,9 +27,9 @@ tests/*.mjs              node:test-free suites driven by tests/harness.mjs
 - The same rules apply to `src/client/*.js`, except the whole client half is the
   body of a factory whose only import is `require('react')`.
 
-Client parts may only use theme variables from
-`docs/CONTRACTS.md` §7, the smoke test fails the build if a stray `--dsw-*`
-token appears.
+Client parts use the instrument palette in §7, and the host's
+`--dsw-alias-bg-base` for the page backdrop. `tests/smoke.mjs` fails the build
+if the bundle reads any other `--dsw-*` token.
 
 ## 2. Graph model
 
@@ -156,16 +156,28 @@ heavy must go through `loadGraphCached` so a polling panel reuses one graph.
 - Slot registration is exactly two calls (panel + sidebar entry), disposed in
   one `ctx.effect`.
 
-## 7. Theme tokens (the only colours allowed)
+## 7. Colour
 
-```
---dsw-alias-bg-base          --dsw-alias-bg-layer-1       --dsw-alias-bg-layer-2
---dsw-alias-bg-overlay       --dsw-alias-border-l1        --dsw-alias-border-l2
---dsw-alias-brand-primary    --dsw-alias-label-primary    --dsw-alias-label-secondary
---dsw-alias-state-error-primary  --dsw-alias-state-idle-primary
---dsw-alias-state-success-primary  --dsw-alias-state-warn-primary
---dsw-specific-sidebar-fill
-```
+The board ships its own dark instrument palette, declared once in
+`src/client/05-tokens.js`:
+
+| token | value | use |
+| --- | --- | --- |
+| `--ink` / `--ink-2` / `--ink-3` | #e8edf5 / #98a2b3 / #78828f | primary, secondary, metadata |
+| `--panel` / `--panel-2` / `--raise` | #0b0d12 / #0e1118 / #12151d | surfaces |
+| `--line` / `--line-2` | 9% / 16% of ink | hairlines |
+| `ACCENTS` | magenta, cyan, violet, green, amber, lime, red | one per channel, fixed by meaning |
+
+The page background still starts from the host's `--dsw-alias-bg-base`, so the
+board sits inside the shell, but **the board is dark-only**: a light host theme
+gets a dark panel inside a light shell. That is the deliberate cost of the
+instrument look and replaces the earlier host-token-only rule, which belonged to
+the tab UI.
+
+Contrast is measured, not assumed: every ink and accent clears **4.5:1** on every
+surface (ink 16.5:1, ink-2 7.5:1, ink-3 4.7:1 at worst, accents 5.3–12.9:1).
+`tests/board.mjs` parses the palette out of the stylesheet and fails if a colour
+drops below the floor or if the three ink steps stop being distinct.
 
 ## 8. Tests
 
@@ -179,85 +191,76 @@ heavy must go through `loadGraphCached` so a polling panel reuses one graph.
 - `npm test` = `node build.mjs && node tests/run.mjs`; `run.mjs` discovers
   every `tests/*.mjs` suite except `harness.mjs`, `run.mjs` and `shots.mjs`,
   so a new suite is picked up as soon as it exists.
+- The visual contract lives in `tests/board.mjs` (sphere maths, palette,
+  stylesheet promises, one stylesheet in the bundle) and the rendered states in
+  `tests/gui.mjs` (jsdom: board, slate, sphere renderer, cards, drawer panels).
 
 ## 9. Visual language
 
-One type scale and one spacing rhythm, declared once in
-`src/client/07-design.js` as `--loom-*` custom properties scoped to
-`.dsh-loom-panel`. A view names a step, never a pixel.
+One board, one drawer, no tab strip.
 
-| token | value | use |
-| --- | --- | --- |
-| `--loom-fs-display` | 19px | page title, stat value |
-| `--loom-fs-title` | 14px | section title |
-| `--loom-fs-body` | 13px | body copy |
-| `--loom-fs-small` | 12px | meta lines, hints |
-| `--loom-fs-micro` | 11px | eyebrows, labels, monospace |
-| `--loom-space-1..6` | 4/8/12/16/24/32px | the only gaps and paddings |
-| `--loom-dur-fast` / `-base` | 120ms / 180ms | motion |
+### Layout
 
-- Views compose from `PageHead`, `Section`, `Split`, `StatGrid`, `StateBlock`
-  and `Legend`; they do not invent their own padding or heading sizes.
-- Every tab ships a designed empty state, a loading state and an error state.
-- Colours are still the 14 tokens in §7. `tests/visual.mjs` fails on a raw hex
-  value anywhere in `src/client`, and on a token outside that allowlist.
-- Text contrast floor is 3:1, including labels of dimmed non-neighbours: graph
-  labels never drop below 0.62 alpha, checked against both theme extremes.
-- Motion animates only `transform` and `opacity`, and is switched off under
-  `prefers-reduced-motion: reduce`.
+`.loom-main` is a three-column grid with two rows and named areas:
 
-### Graph labels
+```
+"rail hero side"
+"rail cards side"
+```
 
-`visibleLabels()` in `src/client/58-graph-math.js` places label **boxes**, not
-one label per screen cell: a name is about 6.4 px per character, so a
-28-character name is roughly 180 px wide and two labels in adjacent 76 px cells
-would still overlap. A candidate box that touches a placed one is dropped. Order
-is selected, then hovered, then the ten highest-degree hubs (their rank comes
-from the degree map, not from payload order), then everything else in payload
-order. `tests/visual.mjs` checks wide names 80 px apart, short names that touch,
-and that a selected or high-degree node wins its space.
+The rail spans both rows (projects, add-project, index run, memory, edge types),
+the hero is the sphere, the side column is the totals/languages/health stack, and
+the cards row is a three-column grid. The whole main area scrolls; the page does
+not. Panels are flex children with `flex: 0 0 auto`, so a long list grows the
+board instead of squeezing the panel above it.
 
-`Top` is the flat tab, not a top-down orbit frame: it zeroes the orbit, fits the
-camera and switches the painter back with `setMode('flat')`, so
-`canvas.dataset.view` reads `flat`. The 2.5D view is entered only through `3D`.
+- Panels share one head: accent square, tracked uppercase title, count right.
+- Every panel has an empty state that says what to do next.
+- The board is responsive: three columns above 1280 px, two at 900–1280, one
+  below 900, with the rail and side stacking under the hero.
 
-Every inspector rail (`Split` with `resizable`) persists its width under
-`sessionStorage`; keys are `loom.rail.width` for the search source and
-`loom.rail.graph` for the graph inspector. A rail that only summarises (the
-Overview language list) is not resizable.
+### The sphere
 
-### The Overview hero
+`src/client/20-gl.js` is the renderer and the maths; `30-hero.js` is the
+surface around it.
 
-`src/client/22-hero.js` draws the selected project's graph as a sphere: nodes on
-a Fibonacci sphere in payload order, the same kind colours as the Graph tab, a
-perspective camera that drifts slowly, and satellites taken from
-`stats.topFiles` with connector lines that end on the node naming that file.
-The stat rail is derived, never hard-coded: density is `edges / nodes`,
-hotspots count files at or above 20 nodes, and freshness comes from
-`stats.updatedAt`. The hero is Canvas2D with the same DPR cap as the graph; if
-no 2D context is available it renders the static `HeroSvg` composition instead.
-`tests/visual.mjs` evaluates `heroSpherePoints`, `heroProject`,
-`heroSatellites`, `heroMetrics` and `heroKinds` directly, and fails if a rail
-number cannot be traced back to the payload.
+- Points are a Fibonacci shell of the slice (`HERO_MAX_POINTS` 2200), coloured by
+  node kind, twinkling from `uTime`; edges are a sparse additive lattice capped
+  at `HERO_MAX_EDGES`.
+- The core is an additive glow whose brightness follows `uPulse` (a 1.5 rad/s
+  sine). It drifts (yaw += 0.0016 per frame) unless the user has dragged.
+- Drag orbits, wheel zooms. `HERO_FIT` is shared by the shader and the CPU
+  projection, so a click lands on the point under the cursor.
+- `prefers-reduced-motion: reduce` stops the drift and the pulse; the sphere is
+  still orbitable.
+- Sticky tags float over the sphere for the busiest nodes and the largest files.
+
+### The dossier
+
+One drawer (`70-dossier.js`), opened from the top bar or `Escape` to close,
+with five panels: Trace, Outline, Schema, ADR, Settings. The board never leaves
+the screen behind it — the drawer is a scrim + panel, not a route.
+
+- Trace pre-fills the selected node's **qualified name** (a bare name resolves
+  only when it is unique) and reads the fields at submit, so injected text works.
+- Every panel has its own empty state and its own error surface; a failing query
+  never blanks the drawer.
+
+### Motion
+
+Motion explains state: the sphere's drift and pulse, a status dot, a panel
+fading in. Durations stay under 900 ms, transitions never animate layout
+properties (the board test asserts this), and everything collapses to 1 ms under
+`prefers-reduced-motion`.
 
 ### Which renderer runs when
 
-One layout, two cameras, and exactly one renderer per screen:
+1. **WebGL2** — the sphere, when `getContext('webgl2')` returns a context with
+   real shader entry points and both programs compile. This is the intended path.
+2. **Canvas2D** — the same geometry drawn with arcs and lines when WebGL2 is
+   missing or the shader fails. The canvas records `data-renderer="canvas2d"`.
+3. **Text** — when even a 2D context is unavailable, the hero renders its counts
+   as text and the rest of the board is unaffected. `data-renderer="text"`.
 
-1. **Canvas2D, always.** `getContext('2d')` paints nodes, edges and labels for
-   both the flat camera and the 2.5D orbit camera (`drawGraph` / `drawGraph3D`).
-   This is the guaranteed path on every platform.
-2. **WebGL2, probe only.** `probeWebgl2()` asks for a `webgl2` context,
-   requires real `createShader`/`getParameter` entry points, releases it, and
-   records the answer as `data-webgl2="yes|no"` on the canvas. Nothing is
-   mounted on top of it: Chromium deprecated the automatic SwiftShader
-   fallback, and a GPU-less host must not be able to blank the tab. Verified
-   both ways, `--disable-gpu` reports `no`, ANGLE/SwiftShader reports
-   `yes`, and `data-renderer="canvas2d"` either way with the graph painted.
-3. **Static SVG, fallback.** When `getContext('2d')` throws or returns null the
-   tab renders `GraphImage`: the same layout as SVG, one line per edge, one
-   circle per node, click-to-select.
-
-Bundle cost of the whole visual layer (nine tabs, graph math, camera, 2.5D):
-92,759 → 130,110 bytes raw and 22,901 → 32,636 bytes gzip, **+9.7 KB gzip,
-zero runtime dependencies**. For scale, three.js alone is ~166 KB gzip.
+Verified in the headless Chromium used for the screenshots: WebGL2 reports
+`webgl2`, `--disable-gpu` falls back to `canvas2d`, and the board still paints.

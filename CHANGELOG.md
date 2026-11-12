@@ -6,30 +6,40 @@ All notable changes to Loom are recorded here. The format follows
 
 ## [1.5.0] - 2026-11-12
 
-The release where Loom stopped being a viewer and became a tool you could hand
-to someone else. Indexing accepts the folders people actually have, hostile
-trees are reported instead of fatal, and the panel has a shell, a hero and a
-camera.
+Indexing accepts the folders people actually have, hostile trees are reported
+instead of fatal, and the panel is rebuilt as a single board with a real 3D
+graph at its centre.
 
 ### Added
 
-- A folder preview: `GET /projects/inspect` counts files, folds the language
-  mix, samples paths and names every reason a root cannot be indexed. The index
-  form asks it on a 280 ms debounce and refuses to submit a root that would fail.
-- A project switcher, a `Ctrl`/`Cmd`+K command palette, `1`-`9` tab shortcuts,
-  skeletons for list and detail panes, and resizable inspector rails whose width
-  survives the session.
-- The Overview hero: the project's graph on a sphere with the busiest files
-  labelled and a rail derived from the payload.
-- A 2.5D orbit view of the graph camera, with depth fade and edge occlusion.
+- A folder preview: `POST /projects/inspect` counts files, folds the language
+  mix, samples paths and names every reason a root cannot be indexed. The
+  add-project panel asks it and refuses to submit a root that would fail.
+- The board: a projects rail, a WebGL2 memory sphere (Fibonacci shell of the
+  slice, kind colours, pulsing additive core, orbit/zoom/click, sticky tags),
+  a totals/languages/health column, and cards for graph, label mix,
+  architecture, terminal search, memory pipeline and edge types. Three columns
+  above 1280 px, two at 900–1280, one below.
+- Canvas2D and plain-text fallbacks for the sphere when WebGL2 is unavailable.
+- The dossier drawer: Trace, Outline, Schema, ADR and Settings over the same
+  store, with Trace pre-filled from the selected node's qualified name.
 - Diagnostics that outlive the toast: run warnings, truncation, skipped entries
-  and files whose extractor threw are stored with the project and listed in its
-  detail view.
-- `tests/battle.mjs` (hostile trees), `tests/index-flow.mjs` (the index form),
-  `tests/visual.mjs` (design and geometry), `scripts/battle-scale.mjs`
-  (100,000 files and 20,000 nodes, measured) and `scripts/bench-graph.mjs`.
+  and files whose extractor threw are stored with the project and listed in the
+  board's Health card.
+- `tests/battle.mjs` (hostile trees), `tests/index-flow.mjs` (the index path),
+  `tests/board.mjs` (sphere maths, palette contrast, stylesheet promises),
+  `scripts/battle-scale.mjs` (100,000 files and 20,000 nodes, measured).
 - `docs/RELEASE-1.5.md`, `docs/BATTLE-1.5.md`, `docs/DESIGN.md`,
   `docs/DELIVERY-GATE-1.5.md`.
+
+### Changed
+
+- The tab UI is gone (git history keeps it): the panel is one board plus one
+  drawer. The command palette, 1–9 tab shortcuts, resizable inspector rails and
+  the 2.5D graph camera were removed with it, and the panel now ships its own
+  dark instrument palette instead of the host theme tokens.
+- 18 suites, including the rewritten `tests/gui.mjs` and the new
+  `tests/board.mjs`, run under `npm test`.
 
 ### Fixed
 
@@ -43,9 +53,8 @@ camera.
   visible detail.
 - The walker counted symlinks with a reason string that no longer matched, so
   the preview never warned about them.
-- The switcher menu floated over the tab row (missing `position: relative`).
-- Number fields stretched to the height of their flex column.
-- Em dashes, replaced with the punctuation the sentence actually wanted.
+- The Trace panel in the drawer pre-filled `undefined` instead of the selected
+  node's qualified name.
 
 ## [1.0.1] - 2026-11-07
 

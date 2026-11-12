@@ -1,9 +1,13 @@
-// Render the preview page for every panel tab with headless Chromium.
+// Render the preview board with headless Chromium.
 //
 //   node scripts/shots.mjs [previewDir] [mediaDir]
 //
 // Uses the Playwright-bundled headless shell when it is present (no dependency
 // is added to the package); set LOOM_CHROME to point at another binary.
+//
+// The hero is WebGL2, so these shots deliberately keep GL enabled and route it
+// through ANGLE's software rasteriser: --disable-gpu would flatten the sphere to
+// its Canvas2D fallback and the screenshots would stop matching the real panel.
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -13,7 +17,14 @@ import { pathToFileURL } from 'node:url'
 
 const previewDir = resolve(process.argv[2] ?? 'docs/preview')
 const mediaDir = resolve(process.argv[3] ?? 'docs/media')
-const TABS = ['Overview', 'Search', 'Outline', 'Trace', 'Architecture', 'Graph', 'Schema', 'ADR', 'Settings']
+
+const SCENES = [
+  { label: 'board', query: '', budgetMs: 9000, width: 1440, height: 900 },
+  { label: 'board-wide', query: '', budgetMs: 9000, width: 1680, height: 1000 },
+  { label: 'board-inspect', query: 'scene=inspect', budgetMs: 12000, width: 1440, height: 900 },
+  { label: 'board-dossier', query: 'scene=dossier', budgetMs: 12000, width: 1440, height: 900 },
+  { label: 'board-narrow', query: '', budgetMs: 9000, width: 900, height: 1000 },
+]
 
 function findChrome() {
   if (process.env.LOOM_CHROME !== undefined && existsSync(process.env.LOOM_CHROME)) return process.env.LOOM_CHROME
@@ -39,7 +50,6 @@ function findChrome() {
   ]) {
     if (existsSync(path)) return path
   }
-  return undefined
 }
 
 const chrome = findChrome()
@@ -50,45 +60,34 @@ if (chrome === undefined) {
 const page = pathToFileURL(join(previewDir, 'index.html')).href
 mkdirSync(mediaDir, { recursive: true })
 
-function shoot(label, query, budgetMs, width = 1400) {
+function shoot({ label, query, budgetMs, width, height }) {
   const name = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   const out = join(mediaDir, `${name}.png`)
   rmSync(out, { force: true })
   const args = [
     '--headless',
-    '--disable-gpu',
     '--hide-scrollbars',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-extensions',
+    '--use-gl=angle',
+    '--use-angle=swiftshader',
+    '--enable-unsafe-swiftshader',
     '--force-device-scale-factor=2',
-    `--window-size=${width},880`,
+    `--window-size=${width},${height}`,
     `--virtual-time-budget=${budgetMs}`,
     `--screenshot=${out}`,
-    `${page}?${query}`,
+    `${page}${query === '' ? '' : `?${query}`}`,
   ]
   if (chrome.endsWith('chrome-headless-shell.exe')) args.shift()
   try {
-    execFileSync(chrome, args, { stdio: 'pipe', timeout: 90_000 })
+    execFileSync(chrome, args, { stdio: 'pipe', timeout: 120_000 })
   } catch (error) {
     console.error(`shot failed for ${label}: ${String(error.stderr ?? error.message).slice(0, 400)}`)
     return
   }
   const size = existsSync(out) ? statSync(out).size : 0
-  console.log(`${label.padEnd(14)} ${out} ${(size / 1024).toFixed(1)} KB`)
+  console.log(`${label.padEnd(16)} ${out} ${(size / 1024).toFixed(1)} KB`)
 }
 
-for (const tab of TABS) shoot(tab, `tab=${tab}`, 6000)
-
-// The same graph through the 2.5D camera.
-shoot('Graph 3D', 'tab=Graph&view=3d', 9000)
-
-// The index form with a real preview, so the "any folder indexes" state is visible.
-shoot('Overview Form', 'tab=Overview&form=1', 7000)
-
-// The shell: the project switcher menu, and the command palette over the panel.
-shoot('Projects', 'tab=Overview&switch=1', 7000)
-shoot('Palette', 'tab=Overview&palette=1', 7000)
-
-// The narrow panel: the rail collapses and nothing overflows sideways.
-shoot('Narrow', 'tab=Search', 7000, 900)
+for (const scene of SCENES) shoot(scene)

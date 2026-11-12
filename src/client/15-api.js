@@ -1,71 +1,52 @@
-// Thin client-side wrappers over the host routes. Views stay declarative and
-// the store stays the single owner of "which project is selected".
+// Loom client — typed calls against the host routes.
+
+const projectPath = (projectId, suffix) => `/projects/${encodeURIComponent(projectId)}${suffix}`
+
+const fetchProject = (projectId) => api(projectPath(projectId, ''))
+const fetchGraph = (projectId, params = {}) => {
+  const query = new URLSearchParams()
+  if (params.limit) query.set('limit', String(params.limit))
+  if (params.label) query.set('label', params.label)
+  if (params.focus) query.set('focus', params.focus)
+  const suffix = query.toString() === '' ? '/graph' : `/graph?${query.toString()}`
+  return api(projectPath(projectId, suffix))
+}
+const fetchSearch = (projectId, query, limit) =>
+  api(projectPath(projectId, `/search?q=${encodeURIComponent(query)}&limit=${Number(limit) || 40}`))
+const fetchSnippet = (projectId, reference, context) =>
+  api(projectPath(projectId, `/snippet?reference=${encodeURIComponent(reference)}&context=${Number(context) || 8}`))
+const fetchOutline = (projectId, file) => api(projectPath(projectId, `/outline?file=${encodeURIComponent(file)}`))
+const fetchTrace = (projectId, request) => {
+  const query = new URLSearchParams({ from: request.from, mode: request.mode, direction: request.direction })
+  if (request.to) query.set('to', request.to)
+  if (request.depth) query.set('depth', request.depth)
+  return api(projectPath(projectId, `/trace?${query.toString()}`))
+}
+const runQuery = (projectId, cypher, limit) =>
+  api(projectPath(projectId, '/cypher'), { method: 'POST', body: { cypher, limit } })
+const fetchAdr = (projectId) => api(projectPath(projectId, '/adr'))
+const saveAdr = (projectId, sections, note) =>
+  api(projectPath(projectId, '/adr'), { method: 'POST', body: { sections, note: note || '' } })
+const fetchCoverage = (projectId) => api(projectPath(projectId, '/coverage'))
+const fetchArchitecture = (projectId) => api(projectPath(projectId, '/architecture'))
+const fetchSettings = () => api('/settings')
+const postSettings = (body) => api('/settings', { method: 'POST', body })
+const cancelRun = (projectId) => api(projectPath(projectId, '/cancel'), { method: 'POST' })
 
 function activeProjectId(state) {
-  if (state.selectedId) return state.selectedId
-  const projects = state.status && Array.isArray(state.status.projects) ? state.status.projects : []
-  return projects.length > 0 ? projects[0].id : ''
+  if (state === null || state === undefined) return ''
+  if (state.detail !== null && state.detail !== undefined && state.detail.project !== undefined) return state.detail.project.id
+  if (typeof state.selectedId === 'string' && state.selectedId !== '') return state.selectedId
+  return ''
 }
 
-async function fetchArchitecture(projectId) {
-  return api(`/projects/${encodeURIComponent(projectId)}/architecture`)
-}
-
-async function fetchCoverage(projectId) {
-  return api(`/projects/${encodeURIComponent(projectId)}/coverage`)
-}
-
-async function fetchAdr(projectId) {
-  return api(`/projects/${encodeURIComponent(projectId)}/adr`)
-}
-
-async function saveAdr(projectId, sections, note) {
-  return api(`/projects/${encodeURIComponent(projectId)}/adr`, { method: 'POST', body: { sections, note } })
-}
-
-async function runQuery(projectId, cypher, limit) {
-  return api(`/projects/${encodeURIComponent(projectId)}/cypher`, { method: 'POST', body: { cypher, limit } })
-}
-
-async function fetchTrace(projectId, params) {
-  const query = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && String(value) !== '') query.set(key, String(value))
-  }
-  return api(`/projects/${encodeURIComponent(projectId)}/trace?${query.toString()}`)
-}
-
-async function fetchSnippet(projectId, reference, context = 8) {
-  const query = new URLSearchParams({ reference, context: String(context) })
-  return api(`/projects/${encodeURIComponent(projectId)}/snippet?${query.toString()}`)
-}
-
-async function fetchSearch(projectId, text, limit = 40) {
-  const query = new URLSearchParams({ q: text, limit: String(limit) })
-  return api(`/projects/${encodeURIComponent(projectId)}/search?${query.toString()}`)
-}
-
-async function fetchOutline(projectId, file) {
-  const query = new URLSearchParams({ file })
-  return api(`/projects/${encodeURIComponent(projectId)}/outline?${query.toString()}`)
-}
-
-async function fetchCode(projectId, pattern, options = {}) {
-  const query = new URLSearchParams({ pattern, limit: String(options.limit ?? 60), context: String(options.context ?? 2) })
-  if (options.regex) query.set('regex', '1')
-  if (options.caseSensitive) query.set('caseSensitive', '1')
-  if (options.glob) query.set('glob', options.glob)
-  return api(`/projects/${encodeURIComponent(projectId)}/code?${query.toString()}`)
-}
-
-/** Run an async loader and expose {data, error, loading} without a store round-trip. */
-function useAsync(loader, deps) {
+/** Run an async read and expose { data, error, loading }. */
+function useAsync(work, deps) {
   const [state, setState] = React.useState({ data: undefined, error: undefined, loading: true })
   React.useEffect(() => {
     let cancelled = false
     setState((previous) => ({ ...previous, loading: true, error: undefined }))
-    Promise.resolve()
-      .then(loader)
+    work()
       .then((data) => {
         if (!cancelled) setState({ data, error: undefined, loading: false })
       })
@@ -75,16 +56,6 @@ function useAsync(loader, deps) {
     return () => {
       cancelled = true
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
   return state
-}
-
-/** A project id or a "select a project" hint. */
-function ProjectGate({ state, children }) {
-  const projectId = activeProjectId(state)
-  if (projectId === '') {
-    return h(Empty, { icon: 'loom', title: 'No project yet', hint: 'Index a repository in Overview first.' })
-  }
-  return children(projectId)
 }

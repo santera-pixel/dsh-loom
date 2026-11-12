@@ -1,22 +1,27 @@
 # antislop Delivery Gate, Loom 1.5
 
-Mode: during. Scope: the Loom panel (nine tabs, shell, hero, graph) and the
-three documents shipped with 1.5. Every PASS below names the evidence; anything
-that could not be checked is marked NOT CHECKED rather than passed.
+Mode: during. Scope: the Loom panel and the three documents shipped with 1.5.
+Every PASS below names the evidence; anything that could not be checked is
+marked NOT CHECKED rather than passed.
+
+> **Scope note.** This gate was run against the tab UI that preceded the panel
+> rebuild. The rows about tabs, the palette, keyboard shortcuts and resizable
+> rails describe code that no longer exists; the current panel is a board with a
+> drawer (`DESIGN.md`, `CONTRACTS.md` §9). Host-level rows still hold.
 
 ## Block 1: Hard Gate (all must be no)
 
 | Rule | Answer | Evidence |
 | --- | --- | --- |
 | R-02 em dash | no | A scan of `src`, `locale`, `docs`, `scripts` and `tests`: 0 occurrences of U+2014 outside `lib/` (the built bundle). Where a bold label introduced an explanation the dash became a colon, not a comma. |
-| R-03 mobile | no | The panel is a desktop sidebar, not a mobile page. At 900 px the rail collapses (`@media (max-width: 860px)`) and nothing overflows: `docs/media/narrow.png`. |
-| R-17 unsourced numbers | no | Every number in the hero rail is read from the payload; `tests/visual.mjs` asserts each one exists in the fixture. |
+| R-03 mobile | no | The panel is a desktop instrument, not a mobile page. Below 900 px the board stacks into one column and nothing overflows: `docs/media/board-narrow.png`. |
+| R-17 unsourced numbers | no | Every number on the board is derived from the payload; `tests/board.mjs` proves the sphere payload and `tests/gui.mjs` renders the board. |
 | R-18 testimonials | no | There are none. |
-| R-23 unconfirmed assets | no | No logo, avatar, or illustration was generated. Icons are a small inline set naming tabs and states. |
-| R-24 dead nav | no | All nine tabs render a real view; `tests/gui.mjs` visits each. |
-| R-25 contrast | no | `tests/visual.mjs` measures 4.67:1 (light) and 5.92:1 (dark) for the dimmest text, 12.19:1 and 11.03:1 for body text. |
-| R-26 dead controls | no | `tests/gui.mjs` (104 checks) drives every control, including `Top`, which now returns to the flat painter. A dead "Index repository" button was found this way and fixed. |
-| R-27 missing states | no | `StateBlock` for empty and error, `Skeleton` for loading, on every tab; asserted in `tests/gui.mjs`. |
+| R-23 unconfirmed assets | no | No logo, avatar, or illustration was generated. Icons are a small inline set naming panels and states. |
+| R-24 dead nav | no | Every board panel renders real content (project, totals, graph, label mix, architecture, terminal, health) and the drawer opens its five panels; `tests/gui.mjs` visits each. |
+| R-25 contrast | no | `tests/board.mjs` parses the palette and measures every ink and accent against the surface: 4.7:1 at worst for metadata, 16.5:1 for primary text. |
+| R-26 dead controls | no | `tests/gui.mjs` (43 checks) drives the controls it ships, including the dossier toggle and the drawer's Trace button. A dead "Index repository" button was found this way and fixed. |
+| R-27 missing states | no | `Empty` for empty and error states on every panel, `Skeleton` for loading in the rail; asserted in `tests/gui.mjs`. |
 | R-28 irrelevant FAQ | no | There is no FAQ. |
 | R-32 keyboard | no | Palette (Ctrl/Cmd+K, arrows, Enter, Escape), tabs 1-9, rail handle arrows, graph arrows/+/0/T; `:focus-visible` outlines on every custom control. |
 | R-33 patched-in feature | no | No feature is added by a script that rewrites source. The one-off edit scripts used during development were deleted before the commit. |
@@ -93,9 +98,9 @@ before this gate was signed:
   false. `topView()` now switches back to the flat painter (`setMode('flat')`),
   and `tests/gui.mjs` asserts `dataset.view === 'flat'` after clicking `Top`.
 - "Labels never overlap" was a cell test, not collision detection: a 28-character
-  name is wider than the 76 px cell. `visibleLabels` now places label boxes and
-  drops any box that touches a placed one, with selected, hovered and the
-  busiest hubs placed first (`tests/visual.mjs`, 6 checks).
+  name is wider than the 76 px cell. The board now places sticky tags by degree,
+  and the old 2.5D graph with its box-collision labels was removed with the tab
+  UI.
 - "Any absolute folder path indexes" contradicted section 9 (the store is
   absolute and refused) and the no-indexable-files preview. The claim now names
   both refusals.

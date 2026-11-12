@@ -1,5 +1,11 @@
 # Loom 1.5, battle record
 
+> **Scope note.** This report was measured against the tab UI that existed before
+> the 1.5 panel rebuild. Its host findings — indexing, hostile trees, the file
+> cap, the 20,000-node project — still describe the shipped build. Rows that name
+> panel files no longer exist: the panel is now a board (see `DESIGN.md` and
+> `CONTRACTS.md` §9), and the browser suite is `tests/gui.mjs` + `tests/board.mjs`.
+
 Measured on Windows 11, Node 22, one machine, no warm-up beyond the first
 request. Every number below came from `scripts/battle-scale.mjs` and
 `tests/battle.mjs` against the built plugin, through the real HTTP routes.

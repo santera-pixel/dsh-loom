@@ -1,0 +1,109 @@
+// Loom client — the sphere. A real WebGL2 point cloud with an additive hot
+// core, twinkling shell nodes and a sparse edge lattice; Canvas2D draws the
+// same geometry when WebGL2 is unavailable, and the caller can live with plain
+// text when even a 2D context is missing.
+
+const HERO_MAX_POINTS = 2200
+const HERO_MAX_EDGES = 7000
+// Fraction of the viewport's half-height the unit sphere fills. The shader and
+// the CPU projection both use it, so chips and clicks land on their points.
+const HERO_FIT = 0.78
+const HERO_GOLDEN = Math.PI * (3 - Math.sqrt(5))
+
+/** Evenly-spaced points on a unit sphere (Fibonacci), plus a small jitter. */
+function spherePositions(count) {
+  const points = new Float32Array(Math.max(1, count) * 3)
+  for (let index = 0; index < count; index += 1) {
+    const y = 1 - (index / Math.max(1, count - 1)) * 2
+    const radius = Math.sqrt(Math.max(0, 1 - y * y))
+    const theta = HERO_GOLDEN * index
+    const jitter = 1 + ((index * 37) % 97) / 97 * 0.03
+    points[index * 3] = Math.cos(theta) * radius * jitter
+    points[index * 3 + 1] = y * jitter
+    points[index * 3 + 2] = Math.sin(theta) * radius * jitter
+  }
+  return points
+}
+
+/** Rotation matrix (column-major mat3) for yaw about Y then pitch about X. */
+function rotationMatrix(yaw, pitch) {
+  const cy = Math.cos(yaw)
+  const sy = Math.sin(yaw)
+  const cp = Math.cos(pitch)
+  const sp = Math.sin(pitch)
+  return new Float32Array([
+    cy, sp * sy, -cp * sy,
+    0, cp, sp,
+    sy, -sp * cy, cp * cy,
+  ])
+}
+
+/** Build the render payload from a graph slice. Pure, and unit-testable. */
+function heroData(nodes, edges) {
+  const limit = Math.min(nodes.length, HERO_MAX_POINTS)
+  const positions = spherePositions(limit)
+  const random = new Float32Array(limit)
+  const kinds = new Float32Array(limit)
+  const indexById = new Map()
+  const degrees = new Map()
+  for (const edge of edges) {
+    degrees.set(edge.from, (degrees.get(edge.from) || 0) + 1)
+    degrees.set(edge.to, (degrees.get(edge.to) || 0) + 1)
+  }
+  // The busiest nodes sit inside the shell, closer to the core: the sphere reads
+  // as a shell with a hot centre instead of an even coat of dots.
+  for (let index = 0; index < limit; index += 1) {
+    const node = nodes[index]
+    indexById.set(node.id, index)
+    random[index] = ((index * 53) % 89) / 89
+    const degree = Math.min(1, (degrees.get(node.id) || 0) / 18)
+    kinds[index] = degree
+    const pull = 1 - degree * 0.34
+    positions[index * 3] *= pull
+    positions[index * 3 + 1] *= pull
+    positions[index * 3 + 2] *= pull
+  }
+  // GL_LINES wants the two endpoints inline, not an index pair.
+  const pairs = []
+  for (const edge of edges) {
+    const from = indexById.get(edge.from)
+    const to = indexById.get(edge.to)
+    if (from === undefined || to === undefined) continue
+    pairs.push(from, to)
+    if (pairs.length >= HERO_MAX_EDGES * 2) break
+  }
+  const edgePositions = new Float32Array(pairs.length * 3)
+  for (let index = 0; index < pairs.length; index += 1) {
+    const nodeIndex = pairs[index]
+    edgePositions[index * 3] = positions[nodeIndex * 3]
+    edgePositions[index * 3 + 1] = positions[nodeIndex * 3 + 1]
+    edgePositions[index * 3 + 2] = positions[nodeIndex * 3 + 2]
+  }
+  const ranked = [...nodes.slice(0, limit)].sort(
+    (left, right) => (degrees.get(right.id) || 0) - (degrees.get(left.id) || 0) || left.id.localeCompare(right.id),
+  )
+  const hubs = ranked.slice(0, 4).map((node) => ({
+    id: node.id,
+    name: node.name,
+    label: node.label,
+    degree: degrees.get(node.id) || 0,
+  }))
+  return {
+    positions,
+    random,
+    kinds,
+    edgePositions,
+    ids: nodes.slice(0, limit).map((node) => node.id),
+    hubs,
+    count: limit,
+  }
+}
+
+/** Screen position of a unit-sphere point, matching the GL projection. */
+function projectHero(point, matrix, zoom, aspect) {
+  const x = point[0] * matrix[0] + point[1] * matrix[3] + point[2] * matrix[6]
+  const y = point[0] * matrix[1] + point[1] * matrix[4] + point[2] * matrix[7]
+  const z = point[0] * matrix[2] + point[1] * matrix[5] + point[2] * matrix[8]
+  const depth = 1 + z * 0.35
+  return { x: (x / depth / aspect) * zoom * HERO_FIT, y: (y / depth) * zoom * HERO_FIT, z, depth }
+}

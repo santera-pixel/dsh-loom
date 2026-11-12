@@ -1,0 +1,292 @@
+// Loom client — the dossier: a right-hand drawer that keeps the working tools
+// from the old tab set (trace, outline, schema, ADR, settings) reachable from the
+// board. The board stays the front page; the drawer is where you interrogate it.
+
+const DOSSIER_TABS = [
+  { id: 'trace', label: 'Trace', icon: 'route' },
+  { id: 'outline', label: 'Outline', icon: 'tree' },
+  { id: 'schema', label: 'Schema', icon: 'layers' },
+  { id: 'adr', label: 'ADR', icon: 'book' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
+]
+
+const SCHEMA_QUERY = 'MATCH (n) RETURN n.label AS label, count(*) AS nodes ORDER BY nodes DESC LIMIT 12'
+
+function TracePanel({ projectId, defaultFrom }) {
+  // Uncontrolled on purpose: the drawer is a query console, and reading the
+  // field at submit keeps the panel usable even when a host injects text
+  // without firing React's change event (automation, paste helpers).
+  const fromRef = React.useRef(null)
+  const toRef = React.useRef(null)
+  const directionRef = React.useRef(null)
+  const [sent, setSent] = React.useState(null)
+  const loaded = useAsync(
+    () => (sent === null || projectId === '' ? Promise.resolve(null) : fetchTrace(projectId, { from: sent.from, to: sent.to, mode: 'calls', direction: sent.direction, depth: 6 })),
+    [projectId, sent],
+  )
+  const submit = () => {
+    const from = fromRef.current !== null ? String(fromRef.current.value).trim() : ''
+    if (from === '') return
+    setSent({
+      from,
+      to: toRef.current !== null ? String(toRef.current.value).trim() : '',
+      direction: directionRef.current !== null ? String(directionRef.current.value) : 'out',
+    })
+  }
+  const payload = loaded.data
+  const paths = payload && Array.isArray(payload.paths) ? payload.paths : []
+
+  return h(
+    'div',
+    { className: 'loom-col' },
+    h(
+      'div',
+      { className: 'loom-form' },
+      // Opening the drawer with a node selected pre-fills its qualified name:
+      // a bare name only resolves when it is unique in the repository.
+      h('input', {
+        className: 'loom-input',
+        placeholder: 'From symbol',
+        defaultValue: defaultFrom || '',
+        key: `from:${defaultFrom || ''}`,
+        ref: fromRef,
+        onKeyDown: (event) => { if (event.key === 'Enter') submit() },
+      }),
+      h('input', {
+        className: 'loom-input',
+        placeholder: 'To symbol (optional)',
+        ref: toRef,
+        onKeyDown: (event) => { if (event.key === 'Enter') submit() },
+      }),
+      h(
+        'select',
+        { className: 'loom-select', ref: directionRef, defaultValue: 'out' },
+        h('option', { value: 'out' }, 'outgoing'),
+        h('option', { value: 'in' }, 'incoming'),
+        h('option', { value: 'both' }, 'both'),
+      ),
+      h(Button, { kind: 'primary', icon: 'route', onClick: submit }, 'Trace'),
+    ),
+    loaded.loading && sent !== null ? h('span', { className: 'loom-mono loom-muted' }, 'walking the graph…') : null,
+    payload && payload.error ? h(ErrorNote, null, payload.error) : null,
+    payload !== null && payload !== undefined && paths.length === 0 && !loaded.loading ? h(Empty, { title: 'No path', hint: 'Try a name the graph knows, or switch direction.' }) : null,
+    h(
+      'div',
+      { className: 'loom-list' },
+      paths.map((path, index) =>
+        h(
+          Row,
+          { key: `${index}-${path.nodes ? path.nodes.length : 0}`, title: path.nodes ? path.nodes.map((node) => node.name).join(' → ') : '' },
+          h(
+            'div',
+            { className: 'loom-path' },
+            (path.nodes || []).map((node, step) =>
+              h(
+                React.Fragment,
+                { key: `${step}-${node.id}` },
+                step > 0 ? h('span', { className: 'loom-arrow' }, '→') : null,
+                h('span', { className: 'loom-mono loom-trunc', style: { fontSize: '10.5px' } }, node.name),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+    payload && payload.paths && payload.paths.length > 0 ? h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, `${payload.paths.length} path(s)`) : null,
+  )
+}
+
+function OutlinePanel({ projectId }) {
+  const fileRef = React.useRef(null)
+  const [sent, setSent] = React.useState('')
+  const loaded = useAsync(() => (sent === '' || projectId === '' ? Promise.resolve(null) : fetchOutline(projectId, sent)), [projectId, sent])
+  const submit = () => {
+    const file = fileRef.current !== null ? String(fileRef.current.value).trim() : ''
+    if (file !== '') setSent(file)
+  }
+  const payload = loaded.data
+  const symbols = payload && Array.isArray(payload.symbols) ? payload.symbols : []
+
+  return h(
+    'div',
+    { className: 'loom-col' },
+    h(
+      'div',
+      { className: 'loom-form' },
+      h('input', { className: 'loom-input', placeholder: 'src/host/20-graph.js', ref: fileRef, onKeyDown: (event) => { if (event.key === 'Enter') submit() } }),
+      h(Button, { kind: 'primary', icon: 'tree', onClick: submit }, 'Outline'),
+    ),
+    payload && payload.file ? h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, `${payload.file} · ${payload.total} symbol(s)`) : null,
+    loaded.loading && sent !== '' ? h('span', { className: 'loom-mono loom-muted' }, 'reading the file…') : null,
+    payload !== null && payload !== undefined && symbols.length === 0 && !loaded.loading ? h(Empty, { title: 'Nothing outlined', hint: 'Use a repository-relative path.' }) : null,
+    h(
+      'div',
+      { className: 'loom-list' },
+      symbols.map((symbol) =>
+        h(
+          Row,
+          { key: symbol.id || `${symbol.name}-${symbol.line}` },
+          h('i', { className: 'loom-kind', style: { '--accent': kindColour(symbol.label) } }, (symbol.label || '?')[0]),
+          h(
+            'div',
+            { className: 'loom-col', style: { gap: '0px', minWidth: 0 } },
+            h('span', { className: 'loom-trunc', style: { fontSize: '11px' } }, symbol.name),
+            h('span', { className: 'loom-mono loom-muted loom-trunc', style: { fontSize: '9px' } }, symbol.signature || symbol.label),
+          ),
+          h('span', { className: 'loom-spacer' }),
+          h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9px' } }, symbol.line ? `L${symbol.line}` : ''),
+        ),
+      ),
+    ),
+  )
+}
+
+function SchemaPanel({ projectId }) {
+  const [query, setQuery] = React.useState(SCHEMA_QUERY)
+  const [sent, setSent] = React.useState('')
+  const loaded = useAsync(() => (sent === '' || projectId === '' ? Promise.resolve(null) : runQuery(projectId, sent, 100)), [projectId, sent])
+  const payload = loaded.data
+  const columns = payload && Array.isArray(payload.columns) ? payload.columns : []
+  const rows = payload && Array.isArray(payload.rows) ? payload.rows : []
+  const rowText = (row, column) => {
+    const value = row[column]
+    if (value === null || value === undefined) return '—'
+    return typeof value === 'object' ? JSON.stringify(value) : String(value)
+  }
+
+  return h(
+    'div',
+    { className: 'loom-col' },
+    h('textarea', { className: 'loom-input loom-cypher', spellCheck: false, value: query, onChange: (event) => setQuery(event.target.value) }),
+    h(
+      'div',
+      { className: 'loom-row' },
+      h(Dot, { tone: loaded.error ? 'bad' : 'cool' }),
+      h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, loaded.error ? String(loaded.error.message || loaded.error) : payload ? `${payload.rowCount} row(s) of ${payload.matched} matched` : 'read-only Cypher'),
+      h('span', { className: 'loom-spacer' }),
+      h(Button, { kind: 'primary', icon: 'play', disabled: query.trim() === '', onClick: () => setSent(query.trim()) }, 'Run'),
+    ),
+    columns.length > 0
+      ? h(
+          'table',
+          { className: 'loom-table' },
+          h('thead', null, h('tr', null, columns.map((column) => h('th', { key: column }, column)))),
+          h('tbody', null, rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column }, rowText(row, column)))))),
+        )
+      : null,
+    loaded.loading && sent !== '' ? h('span', { className: 'loom-mono loom-muted' }, 'querying…') : null,
+    payload && payload.truncated ? h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, 'truncated at the row cap') : null,
+  )
+}
+
+function SettingsPanel({ state, store }) {
+  const loaded = useAsync(() => fetchSettings(), [])
+  const [draft, setDraft] = React.useState(null)
+  const settings = draft !== null ? draft : loaded.data ? loaded.data.settings : null
+
+  if (settings === null) {
+    return h('div', { className: 'loom-col' }, h('span', { className: 'loom-mono loom-muted' }, loaded.loading ? 'reading settings…' : 'settings unavailable'))
+  }
+  const numbers = [
+    ['maxFiles', 'Max files'],
+    ['maxFileSizeKb', 'Max file size (KB)'],
+    ['maxNodes', 'Max nodes'],
+  ]
+  const update = (key, value) => setDraft({ ...settings, [key]: value })
+  return h(
+    'div',
+    { className: 'loom-col' },
+    h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, 'applies to every project indexed after saving'),
+    numbers.map(([key, label]) =>
+      h(
+        'label',
+        { key, className: 'loom-field' },
+        h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9px', textTransform: 'uppercase', letterSpacing: '.14em' } }, label),
+        h('input', {
+          className: 'loom-input',
+          type: 'number',
+          min: 1,
+          value: settings[key] === undefined ? '' : String(settings[key]),
+          onChange: (event) => update(key, Number(event.target.value) || 0),
+        }),
+      ),
+    ),
+    h(
+      'div',
+      { className: 'loom-row' },
+      h('span', { className: 'loom-spacer' }),
+      h(Button, {
+        kind: 'primary',
+        icon: 'check',
+        onClick: async () => {
+          const saved = await store.saveSettings(settings)
+          if (saved) setDraft(null)
+        },
+      }, 'Save'),
+    ),
+  )
+}
+
+function Dossier({ state, store, open, onClose, focus }) {
+  const [tab, setTab] = React.useState('trace')
+  const detail = state.detail
+  const projectId = detail && detail.project ? detail.project.id : ''
+  const defaultFrom = focus !== null && focus !== undefined && typeof focus.qname === 'string' ? focus.qname : ''
+
+  React.useEffect(() => {
+    if (!open) return undefined
+    const onKey = (event) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+  const active = DOSSIER_TABS.find((entry) => entry.id === tab) || DOSSIER_TABS[0]
+
+  return h(
+    'div',
+    { className: 'loom-drawer-scrim', onClick: onClose },
+    h(
+      'aside',
+      { className: 'loom-drawer', role: 'dialog', 'aria-label': 'Loom dossier', onClick: (event) => event.stopPropagation() },
+      h(
+        'div',
+        { className: 'loom-drawer-head' },
+        h('b', { className: 'loom-drawer-title' }, 'DOSSIER'),
+        h('span', { className: 'loom-spacer' }),
+        h('button', { type: 'button', className: 'loom-btn is-ghost', onClick: onClose, 'aria-label': 'Close dossier' }, h(Icon, { name: 'close', size: 13 })),
+      ),
+      h(
+        'div',
+        { className: 'loom-tabs', role: 'tablist' },
+        DOSSIER_TABS.map((entry) =>
+          h(
+            'button',
+            {
+              key: entry.id,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': entry.id === active.id,
+              className: `loom-tab${entry.id === active.id ? ' is-active' : ''}`,
+              onClick: () => setTab(entry.id),
+            },
+            h(Icon, { name: entry.icon, size: 12 }),
+            entry.label,
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'loom-drawer-body' },
+        projectId === '' ? h(Empty, { title: 'No project', hint: 'Select or index a repository first.' }) : null,
+        projectId !== '' && active.id === 'trace' ? h(TracePanel, { projectId, defaultFrom }) : null,
+        projectId !== '' && active.id === 'outline' ? h(OutlinePanel, { projectId }) : null,
+        projectId !== '' && active.id === 'schema' ? h(SchemaPanel, { projectId }) : null,
+        projectId !== '' && active.id === 'adr' ? h(AdrPanel, { projectId }) : null,
+        active.id === 'settings' ? h(SettingsPanel, { state, store }) : null,
+      ),
+    ),
+  )
+}
