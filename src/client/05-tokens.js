@@ -172,6 +172,8 @@ textarea.loom-input{height:auto;padding:7px 8px;resize:vertical;line-height:1.5}
 .loom-hero-selected{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--ink-2);text-transform:uppercase}
 .loom-hero-selected b{color:#fff;text-transform:none;font-size:11px;letter-spacing:0}
 .loom-hero-hint{font-family:var(--mono);font-size:9px;color:var(--ink-3);letter-spacing:.08em}
+.loom-hero-state{font-family:var(--mono);font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
+.loom-hero-state.is-on{color:var(--mint)}
 .loom-hero-hint.is-end{margin-left:auto}
 .loom-chip.is-selected{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.55);color:#fff;font-weight:600}
 .loom-chip.is-selected em{color:#fff !important}

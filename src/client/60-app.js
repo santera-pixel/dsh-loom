@@ -124,7 +124,21 @@ function HeroControls({ kind, onKind, spin, onSpin, onReset }) {
       ),
     ),
     h('span', { className: 'loom-spacer' }),
-    h('button', { type: 'button', className: 'loom-filter', 'aria-pressed': spin ? 'true' : 'false', onClick: () => onSpin(!spin), title: spin ? 'Pause the rotation' : 'Resume the rotation' }, spin ? 'spin on' : 'spin off'),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'loom-filter',
+        'aria-pressed': spin ? 'true' : 'false',
+        onClick: () => onSpin(!spin),
+        title: spin
+          ? 'Pause the rotation'
+          : prefersReducedMotion()
+            ? 'Your system asks for reduced motion, so it starts paused — this turns it back on'
+            : 'Resume the rotation',
+      },
+      spin ? 'spin on' : 'spin off',
+    ),
     h('button', { type: 'button', className: 'loom-filter', onClick: onReset, title: 'Return the camera to its opening pose' }, 'reset view'),
   )
 }

@@ -9,6 +9,19 @@ const HERO_MAX_EDGES = 7000
 // the CPU projection both use it, so chips and clicks land on their points.
 const HERO_FIT = 0.78
 const HERO_GOLDEN = Math.PI * (3 - Math.sqrt(5))
+// Radians per second of idle rotation: a full turn in about 18 seconds, fast
+// enough to read as motion without making the sphere hard to click.
+const HERO_SPIN_RATE = 0.35
+
+/** Does the platform ask for reduced motion? */
+function prefersReducedMotion() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+  } catch {
+    return false
+  }
+}
 
 /** Evenly-spaced points on a unit sphere (Fibonacci), plus a small jitter. */
 function spherePositions(count) {

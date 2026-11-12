@@ -138,12 +138,15 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
   const [size, setSize] = React.useState({ width: 0, height: 0 })
   const [renderer, setRenderer] = React.useState('pending')
   const data = React.useMemo(() => heroData(nodes || [], edges || []), [nodes, edges])
-  const viewRef = React.useRef({ yaw: 0.6, pitch: 0.22, zoom: 1, dragging: false, lx: 0, ly: 0, userMoved: false })
+  const viewRef = React.useRef({ yaw: 0.6, pitch: 0.22, zoom: 1, dragging: false, lx: 0, ly: 0, userMoved: false, animate: true, clock: 0 })
   const dataRef = React.useRef(data)
   dataRef.current = data
   // Spin and "reset view" are written straight onto the live view object the
   // render loop owns, so toggling them never restarts the renderer.
   React.useLayoutEffect(() => {
+    // `animate` is what the loop reads; an explicit "spin on" wins over the OS
+    // reduced-motion hint, which only decides the default (see Shell).
+    viewRef.current.animate = spin !== false
     viewRef.current.spin = spin !== false
   }, [spin])
   React.useEffect(() => {
@@ -153,6 +156,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
     view.zoom = 1
     view.dragging = false
     view.userMoved = false
+    view.clock = 0
   }, [resetToken])
   const selectedRef = React.useRef(selected)
   selectedRef.current = selected
@@ -359,6 +363,15 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
         { className: 'loom-hero-title' },
         h('b', null, 'Memory sphere'),
         h('span', null, `${count(data.count)} nodes · ${count((edges || []).length)} edges · ${renderer}`),
+        h(
+          'span',
+          { className: cx('loom-hero-state', spin !== false && 'is-on') },
+          spin !== false
+            ? prefersReducedMotion()
+              ? 'rotating · gentle (system reduced motion)'
+              : 'rotating'
+            : 'paused',
+        ),
         selectedNode !== null
           ? h('span', { className: 'loom-hero-selected' }, 'selected · ', h('b', null, selectedNode.name), ` · ${selectedNode.label}`)
           : h('span', { className: 'loom-hero-hint' }, 'click any dot to inspect it'),
@@ -456,17 +469,32 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
   let frame = 0
   let running = true
   let lastSelection = Symbol('none')
-  const started = typeof performance !== 'undefined' ? performance.now() : 0
+  let lastStamp = 0
   const aspect = Math.max(0.3, size.width / Math.max(1, size.height))
 
-  const draw = () => {
+  const draw = (timestamp) => {
     if (!running) return
     const view = viewRef.current
-    const now = reduced ? 0 : (performance.now() - started) / 1000
-    if (!reduced && view.spin !== false && view.dragging === false) view.yaw += 0.0022
+    // Frame-rate independent: a 144 Hz display turns at the same speed as a
+    // 60 Hz one, and a background tab that throttles the loop does not jump.
+    const nowMs = typeof timestamp === 'number' ? timestamp : performance.now()
+    if (lastStamp === 0) lastStamp = nowMs
+    const delta = Math.min(0.12, Math.max(0, (nowMs - lastStamp) / 1000))
+    lastStamp = nowMs
+    const animating = view.animate !== false
+    const motionScale = reduced ? 0.5 : 1
+    if (animating) {
+      view.clock = (view.clock || 0) + delta * motionScale
+      if (view.dragging === false) view.yaw += delta * HERO_SPIN_RATE * motionScale
+    }
+    const now = view.clock || 0
     const matrix = rotationMatrix(view.yaw, view.pitch)
-    const pulse = 0.5 + 0.5 * Math.sin(now * 1.5)
-    const breath = 1 + Math.sin(now * 0.9) * 0.014
+    const pulse = animating ? 0.5 + 0.5 * Math.sin(now * 1.5) : 0.5
+    const breath = animating ? 1 + Math.sin(now * 0.9) * 0.014 : 1
+    if (canvasRef.current && canvasRef.current.dataset) {
+      canvasRef.current.dataset.yaw = view.yaw.toFixed(3)
+      canvasRef.current.dataset.animating = animating ? '1' : '0'
+    }
 
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.clear(gl.COLOR_BUFFER_BIT)
@@ -625,14 +653,28 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
 function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selectedRef, reduced, dpr) {
   let frame = 0
   let running = true
-  const draw = () => {
+  let lastStamp = 0
+  const draw = (timestamp) => {
     if (!running) return
     const view = viewRef.current
-    const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0
-    if (!reduced && view.spin !== false && view.dragging === false) view.yaw += 0.0022
+    const nowMs = typeof timestamp === 'number' ? timestamp : performance.now()
+    if (lastStamp === 0) lastStamp = nowMs
+    const delta = Math.min(0.12, Math.max(0, (nowMs - lastStamp) / 1000))
+    lastStamp = nowMs
+    const animating = view.animate !== false
+    const motionScale = reduced ? 0.5 : 1
+    if (animating) {
+      view.clock = (view.clock || 0) + delta * motionScale
+      if (view.dragging === false) view.yaw += delta * HERO_SPIN_RATE * motionScale
+    }
+    const now = view.clock || 0
     const matrix = rotationMatrix(view.yaw, view.pitch)
-    const breath = 1 + Math.sin(now * 0.9) * 0.014
+    const breath = animating ? 1 + Math.sin(now * 0.9) * 0.014 : 1
     const aspect = Math.max(0.3, size.width / Math.max(1, size.height))
+    if (canvasRef.current && canvasRef.current.dataset) {
+      canvasRef.current.dataset.yaw = view.yaw.toFixed(3)
+      canvasRef.current.dataset.animating = animating ? '1' : '0'
+    }
     context.setTransform(dpr, 0, 0, dpr, 0, 0)
     context.clearRect(0, 0, size.width, size.height)
     const cx = size.width / 2
