@@ -40,7 +40,7 @@ const LOOM_CSS = `
 .loom-scroll::-webkit-scrollbar-thumb{background:#232936;border-radius:8px}
 
 /* ---------------------------------------------------------------- chrome --- */
-.loom-top{flex:0 0 auto;display:flex;align-items:center;gap:18px;padding:10px 16px;
+.loom-top{flex:0 0 auto;display:flex;align-items:center;gap:18px;row-gap:8px;flex-wrap:wrap;padding:10px 16px;
   border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.03),transparent)}
 .loom-word{display:flex;flex-direction:column;gap:1px;min-width:0}
 .loom-word b{font-size:15px;letter-spacing:.34em;font-weight:700;
@@ -153,7 +153,7 @@ textarea.loom-input{height:auto;padding:7px 8px;resize:vertical;line-height:1.5}
 .loom-hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
 .loom-hero canvas:active{cursor:grabbing}
 .loom-hero canvas:focus-visible{outline:1px solid rgba(34,211,238,.7);outline-offset:-3px}
-.loom-hero-hud{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:10px 12px}
+.loom-hero-hud{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:12px 12px 10px}
 .loom-hero-hud .loom-row{pointer-events:auto}
 .loom-hero-title{display:flex;flex-direction:column;gap:2px}
 .loom-hero-title b{font-family:var(--mono);font-size:10px;letter-spacing:.22em;color:var(--ink-2);text-transform:uppercase}
@@ -197,15 +197,26 @@ textarea.loom-input{height:auto;padding:7px 8px;resize:vertical;line-height:1.5}
   padding:5px 8px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel-2)}
 .loom-table td{padding:4px 8px;border-bottom:1px solid rgba(232,237,245,.05);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .loom-table-wrap{max-height:200px;overflow:auto}
-.loom-foot{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:5px 16px;border-top:1px solid var(--line);
+.loom-foot{flex:0 0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;row-gap:4px;padding:5px 16px;border-top:1px solid var(--line);
   font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;color:var(--ink-3)}
 @media (max-width:1180px){
   .loom-main{grid-template-columns:minmax(200px,240px) minmax(0,1fr);grid-template-areas:"rail hero" "cards cards" "side side";grid-template-rows:auto}
   .loom-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* In the stacked layouts the hero row is "auto", and an absolutely positioned
+     stage contributes no height; without a floor the sphere collapses. */
+  .loom-hero{min-height:380px}
+  .loom-word span{display:none}
+  /* Auto margins cannot wrap: the KPI block would rather overflow than move to
+     a second line. At this width the bar flows instead and the buttons wrap. */
+  .loom-kpis{margin-left:0;flex-wrap:wrap}
+  .loom-kpi{min-width:64px;padding:0 8px}
 }
 @media (max-width:820px){
   .loom-main{grid-template-columns:minmax(0,1fr);grid-template-areas:"hero" "rail" "cards" "side"}
   .loom-cards{grid-template-columns:minmax(0,1fr)}
+  .loom-hero{min-height:320px}
+  .loom-kpis{flex-wrap:wrap;margin-left:0}
+  .loom-kpi{min-width:60px;padding:0 8px}
 }
 /* ------------------------------------------------------------- instruments --- */
 .loom-icon{display:block;flex:0 0 auto}
@@ -262,6 +273,29 @@ textarea.loom-input{height:auto;padding:7px 8px;resize:vertical;line-height:1.5}
 .loom-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .loom-arrow{color:var(--ink-3);font-size:10px}
 .loom-cypher{min-height:88px;resize:vertical;font-family:var(--mono);font-size:11px;line-height:1.5}
+.loom-copy{border:1px solid transparent;border-radius:3px;background:transparent;color:var(--ink-3);
+  font-family:var(--mono);font-size:8.5px;letter-spacing:.12em;text-transform:uppercase;padding:1px 4px;cursor:pointer;
+  opacity:0;transition:opacity .12s ease,color .12s ease}
+.loom-project:hover .loom-copy,.loom-line:hover .loom-copy,.loom-line:focus-within .loom-copy,
+.loom-foot .loom-copy,.loom-peek .loom-copy,.loom-copy:focus-visible{opacity:1}
+.loom-copy:hover{color:var(--ink);border-color:var(--line-2)}
+.loom-copy.is-copied{opacity:1;color:var(--green)}
+.loom-copy.is-failed{opacity:1;color:var(--amber)}
+.loom-hero-controls{position:absolute;left:12px;right:12px;top:10px;z-index:4;display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:linear-gradient(180deg,rgba(7,8,11,.88),rgba(7,8,11,0));padding-bottom:8px}
+.loom-filter{border:1px solid var(--line);background:rgba(8,10,14,.72);color:var(--ink-3);cursor:pointer;
+  font-family:var(--mono);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;padding:3px 7px;border-radius:999px}
+.loom-filter:hover{color:var(--ink);border-color:var(--line-2)}
+.loom-filter.is-active{color:var(--ink);border-color:rgba(34,211,238,.5);background:rgba(34,211,238,.08)}
+.loom-help-scrim{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;
+  background:rgba(3,4,7,.7);backdrop-filter:blur(3px)}
+.loom-help{width:min(460px,92vw);display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--line-2);
+  border-radius:5px;background:#0a0d13;box-shadow:0 30px 80px rgba(0,0,0,.65)}
+.loom-help-title{font-family:var(--mono);font-size:10px;letter-spacing:.3em;color:var(--ink)}
+.loom-help-grid{display:flex;flex-direction:column;gap:6px}
+.loom-help-row{display:flex;align-items:baseline;gap:10px;font-size:11px;color:var(--ink-2)}
+.loom-help-row kbd{min-width:96px;font-family:var(--mono);font-size:9.5px;color:var(--ink);border:1px solid var(--line);
+  border-radius:3px;padding:2px 6px;text-align:center;background:rgba(255,255,255,.03)}
+.loom-help-foot{font-family:var(--mono);font-size:9px;color:var(--ink-3)}
 @media (prefers-reduced-motion: reduce){
   .loom *, .loom *::before, .loom *::after{animation-duration:1ms !important;transition-duration:1ms !important}
 }

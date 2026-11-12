@@ -297,6 +297,72 @@ if (dossierButton !== undefined) {
   check('dossier closes', container.querySelector('.loom-drawer') === null)
 }
 
+// --- polish: shortcuts, persistence, copy, sphere filter ----------------------
+
+const keydown = (key) => window.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }))
+
+keydown('?')
+await flush(4)
+check('? opens the shortcut sheet', container.querySelector('.loom-help') !== null)
+keydown('Escape')
+await flush(4)
+check('Escape closes the shortcut sheet', container.querySelector('.loom-help') === null)
+
+keydown('d')
+await flush(6)
+check('d opens the dossier', container.querySelector('.loom-drawer') !== null)
+keydown('2')
+await flush(6)
+check('1-5 switches the dossier tab', ((container.querySelector('.loom-tab.is-active') || {}).textContent || '').includes('Outline'))
+keydown('Escape')
+await flush(4)
+check('Escape closes the dossier', container.querySelector('.loom-drawer') === null)
+
+// A shortcut must not fire while the user is typing a path.
+const addInput = container.querySelector('#loom-add-root')
+check('the add-project field is addressable', addInput !== null)
+if (addInput !== null) {
+  addInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'd', bubbles: true }))
+  await flush(4)
+  check('shortcuts ignore typing', container.querySelector('.loom-drawer') === null)
+}
+
+const prefsRaw = window.localStorage.getItem('loom.prefs.v1')
+check('preferences are persisted', typeof prefsRaw === 'string' && prefsRaw.includes('dossierTab'), String(prefsRaw))
+
+let clipboardText = null
+document.execCommand = () => true
+try {
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (value) => { clipboardText = value } },
+  })
+} catch (error) {
+  // Older jsdom: the selection fallback is exercised instead.
+}
+const copyButton = container.querySelector('.loom-copy')
+check('a copy affordance renders', copyButton !== null)
+if (copyButton !== null) {
+  copyButton.click()
+  await flush(8)
+  check('copy confirms in place', (copyButton.textContent || '').trim() === 'copied', copyButton.textContent)
+  if (clipboardText !== null) check('copy writes the value', clipboardText.length > 0, clipboardText)
+}
+
+const filesFilter = [...container.querySelectorAll('.loom-filter')].find((button) => (button.textContent || '') === 'Files')
+check('the sphere exposes filters', filesFilter !== undefined)
+if (filesFilter !== undefined) {
+  filesFilter.click()
+  await flush(10)
+  const label = container.querySelector('.loom-hero canvas').getAttribute('aria-label') || ''
+  check('a filter narrows the sphere', /Graph sphere: [0-3] nodes/.test(label), label)
+  const allFilter = [...container.querySelectorAll('.loom-filter')].find((button) => (button.textContent || '') === 'All')
+  check('an All filter exists', allFilter !== undefined)
+  if (allFilter !== undefined) allFilter.click()
+  await flush(10)
+  check('the filter can be cleared', /Graph sphere: 4 nodes/.test(container.querySelector('.loom-hero canvas').getAttribute('aria-label') || ''))
+}
+
 root.unmount()
 for (const dispose of disposers) dispose()
 check('unload removes the stylesheet', document.querySelectorAll('style[data-plugin="dsh-loom"]').length === 0)

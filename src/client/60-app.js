@@ -1,6 +1,24 @@
 // Loom client — the shell. One board: projects left, sphere centre, totals right.
 
-function TopBar({ state, store, onDossier }) {
+/** Sphere filters. Each keeps the labels a reader would call by that name. */
+const HERO_KINDS = [
+  { id: 'all', label: 'All', match: null },
+  { id: 'function', label: 'Functions', match: (node) => node.label === 'Function' || node.label === 'Method' },
+  { id: 'file', label: 'Files', match: (node) => node.label === 'File' || node.label === 'Folder' },
+  { id: 'type', label: 'Types', match: (node) => node.label === 'Class' || node.label === 'Interface' || node.label === 'Enum' },
+]
+
+const SHORTCUTS = [
+  ['d', 'open or close the dossier'],
+  ['1 – 5', 'switch dossier tab'],
+  ['r', 're-read the store'],
+  ['?', 'this list'],
+  ['Esc', 'close the dossier or this list'],
+  ['drag / scroll', 'orbit and zoom the sphere'],
+  ['click a dot', 'inspect that node'],
+]
+
+function TopBar({ state, store, onDossier, onHelp, onAdd }) {
   const projects = state.status && Array.isArray(state.status.projects) ? state.status.projects : []
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
@@ -28,9 +46,37 @@ function TopBar({ state, store, onDossier }) {
     h(
       'div',
       { className: 'loom-row', style: { gap: '6px' } },
+      projects.length === 0 ? h(Button, { kind: 'primary', icon: 'plus', onClick: onAdd }, 'Add repository') : null,
       h(Button, { kind: 'ghost', icon: 'book', onClick: onDossier }, 'Dossier'),
       h(Button, { kind: 'ghost', icon: 'refresh', onClick: () => store.refresh() }, 'Refresh'),
       project !== null ? h(Button, { kind: 'ghost', icon: 'play', onClick: () => store.reindexSelected() }, 'Re-index') : null,
+      h(Button, { kind: 'ghost', icon: 'search', onClick: onHelp, title: 'Keyboard shortcuts (?)' }, 'Keys'),
+    ),
+  )
+}
+
+/** The full shortcut list; a board with hidden keys is a board with no keys. */
+function ShortcutHelp({ onClose }) {
+  return h(
+    'div',
+    { className: 'loom-help-scrim', onClick: onClose },
+    h(
+      'div',
+      { className: 'loom-help', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Keyboard shortcuts', onClick: (event) => event.stopPropagation() },
+      h('div', { className: 'loom-row' },
+        h('b', { className: 'loom-help-title' }, 'KEYS'),
+        h('span', { className: 'loom-spacer' }),
+        h('button', { type: 'button', className: 'loom-btn is-ghost', onClick: onClose, 'aria-label': 'Close shortcuts' }, h(Icon, { name: 'close', size: 12 })),
+      ),
+      h('div', { className: 'loom-help-grid' },
+        SHORTCUTS.map(([keys, meaning]) =>
+          h('div', { key: keys, className: 'loom-help-row' },
+            h('kbd', null, keys),
+            h('span', null, meaning),
+          ),
+        ),
+      ),
+      h('span', { className: 'loom-help-foot' }, 'Shortcuts are ignored while you are typing in a field.'),
     ),
   )
 }
@@ -41,6 +87,7 @@ function NodePeek({ projectId, nodeId, node: known, onClose }) {
   // The name and kind are already in the graph slice, so the peek is useful the
   // instant it opens; only the source body waits on the snippet route.
   const node = payload && payload.node ? payload.node : known ?? null
+  const reference = node && node.qname ? node.qname : nodeId
   return h(
     'div',
     { className: 'loom-peek' },
@@ -49,6 +96,7 @@ function NodePeek({ projectId, nodeId, node: known, onClose }) {
       { className: 'loom-row' },
       node !== null ? h('i', { className: 'loom-kind', style: { '--accent': kindColour(node.label) } }, (node.label || '?')[0]) : null,
       h('span', { className: 'loom-mono loom-trunc', style: { fontSize: '11px' } }, node !== null ? node.name : nodeId),
+      h(CopyButton, { text: reference, label: 'copy qname', title: `Copy ${reference}` }),
       h('span', { className: 'loom-spacer' }),
       h('button', { type: 'button', className: 'loom-btn is-ghost', onClick: onClose, 'aria-label': 'Close inspector' }, h(Icon, { name: 'close', size: 12 })),
     ),
@@ -57,51 +105,184 @@ function NodePeek({ projectId, nodeId, node: known, onClose }) {
   )
 }
 
+/** The sphere's own controls: filters, spin, reset, close-up. */
+function HeroControls({ kind, onKind, spin, onSpin, onReset }) {
+  return h(
+    'div',
+    { className: 'loom-hero-controls' },
+    HERO_KINDS.map((entry) =>
+      h(
+        'button',
+        {
+          key: entry.id,
+          type: 'button',
+          className: cx('loom-filter', entry.id === kind && 'is-active'),
+          'aria-pressed': entry.id === kind ? 'true' : 'false',
+          onClick: () => onKind(entry.id === kind ? 'all' : entry.id),
+        },
+        entry.label,
+      ),
+    ),
+    h('span', { className: 'loom-spacer' }),
+    h('button', { type: 'button', className: 'loom-filter', 'aria-pressed': spin ? 'true' : 'false', onClick: () => onSpin(!spin), title: spin ? 'Pause the rotation' : 'Resume the rotation' }, spin ? 'spin on' : 'spin off'),
+    h('button', { type: 'button', className: 'loom-filter', onClick: onReset, title: 'Return the camera to its opening pose' }, 'reset view'),
+  )
+}
+
 function Shell({ state, store }) {
   const [selectedNode, setSelectedNode] = React.useState('')
   const [dossier, setDossier] = React.useState(false)
+  const [dossierTab, setDossierTab] = React.useState(() => {
+    const saved = pref('dossierTab', 'trace')
+    return DOSSIER_TABS.some((entry) => entry.id === saved) ? saved : 'trace'
+  })
+  const [kind, setKind] = React.useState(() => {
+    const saved = pref('heroKind', 'all')
+    return HERO_KINDS.some((entry) => entry.id === saved) ? saved : 'all'
+  })
+  const [spin, setSpin] = React.useState(() => pref('heroSpin', true) !== false)
+  const [resetToken, setResetToken] = React.useState(0)
+  const [help, setHelp] = React.useState(false)
+  const [, tick] = React.useState(0)
+  const addInputId = 'loom-add-root'
+
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
   const graph = state.graph
   const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : []
   const edges = graph && Array.isArray(graph.edges) ? graph.edges : []
   const projectId = project !== null ? project.id : ''
-  const focusNode = nodes.find((node) => node.id === selectedNode) || null
+  const activeKind = HERO_KINDS.find((entry) => entry.id === kind) || HERO_KINDS[0]
+
+  const shownNodes = React.useMemo(
+    () => (activeKind.match === null ? nodes : nodes.filter((node) => activeKind.match(node))),
+    [nodes, activeKind],
+  )
+  const shownEdges = React.useMemo(() => {
+    if (activeKind.match === null) return edges
+    const ids = new Set(shownNodes.map((node) => node.id))
+    return edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to))
+  }, [edges, shownNodes, activeKind])
+
+  const focusNode = shownNodes.find((node) => node.id === selectedNode) || null
 
   React.useEffect(() => {
     setSelectedNode('')
   }, [projectId])
 
-  const inspect = (nodeId) => {
-    setSelectedNode(nodeId)
+  // A selection that the filter just hid must not stay in the peek.
+  React.useEffect(() => {
+    if (selectedNode !== '' && !shownNodes.some((node) => node.id === selectedNode)) setSelectedNode('')
+  }, [shownNodes, selectedNode])
+
+  // Relative times ("12m ago") would otherwise freeze at whatever the last
+  // render said. One cheap re-render every 30 s keeps them honest.
+  React.useEffect(() => {
+    const id = setInterval(() => tick((value) => value + 1), 30000)
+    return () => clearInterval(id)
+  }, [])
+
+  React.useEffect(() => {
+    const onKey = (event) => {
+      const target = event.target
+      const typing =
+        target !== null && target !== undefined &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable === true)
+      if (event.key === 'Escape') {
+        if (help) {
+          setHelp(false)
+          event.preventDefault()
+          return
+        }
+        if (dossier) {
+          setDossier(false)
+          event.preventDefault()
+        }
+        return
+      }
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) return
+      const key = (event.key || '').toLowerCase()
+      if (key === 'd') {
+        setDossier((value) => !value)
+        event.preventDefault()
+      } else if (key === 'r') {
+        store.refresh()
+        event.preventDefault()
+      } else if (key === '?') {
+        setHelp((value) => !value)
+        event.preventDefault()
+      } else if (dossier && /^[1-5]$/.test(key)) {
+        const entry = DOSSIER_TABS[Number(key) - 1]
+        if (entry !== undefined) {
+          setDossierTab(entry.id)
+          writePrefs({ dossierTab: entry.id })
+          event.preventDefault()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [dossier, help, store])
+
+  const inspect = (nodeId) => setSelectedNode(nodeId)
+  const openDossier = (tabId) => {
+    setDossier(true)
+    if (tabId !== undefined) {
+      setDossierTab(tabId)
+      writePrefs({ dossierTab: tabId })
+    }
+  }
+  const chooseKind = (next) => {
+    setKind(next)
+    writePrefs({ heroKind: next })
+  }
+  const toggleSpin = (next) => {
+    setSpin(next)
+    writePrefs({ heroSpin: next })
+  }
+  const addProject = () => {
+    const input = document.getElementById(addInputId)
+    if (input !== null && typeof input.focus === 'function') {
+      if (typeof input.scrollIntoView === 'function') input.scrollIntoView({ block: 'center' })
+      input.focus()
+    }
   }
 
   return h(
     'div',
     { className: 'loom' },
-    h(TopBar, { state, store, onDossier: () => setDossier(true) }),
+    h(TopBar, { state, store, onDossier: () => openDossier(), onHelp: () => setHelp(true), onAdd: addProject }),
     h(
       'div',
       { className: 'loom-main' },
-      h(ProjectRail, { state, store }),
+      h(ProjectRail, { state, store, addInputId }),
       h(
         'div',
         { className: 'loom-hero' },
-        h(HeroSphere, { nodes, edges, selected: selectedNode, onSelect: inspect }),
+        h(HeroControls, {
+          kind,
+          onKind: chooseKind,
+          spin,
+          onSpin: toggleSpin,
+          onReset: () => setResetToken((value) => value + 1),
+        }),
+        h(HeroSphere, { nodes: shownNodes, edges: shownEdges, selected: selectedNode, onSelect: inspect, spin, resetToken }),
         selectedNode !== '' ? h(NodePeek, { projectId, nodeId: selectedNode, node: focusNode, onClose: () => setSelectedNode('') }) : null,
       ),
       h(SideColumn, { state }),
-      h(CardsRow, { state, store, onInspect: (row) => inspect(row.id), selected: selectedNode }),
+      h(CardsRow, { state, store, onInspect: (row) => inspect(row.id), selected: selectedNode, onOpenTab: openDossier }),
     ),
     h(
       'div',
       { className: 'loom-foot' },
       h(Dot, { tone: state.status ? 'good' : undefined }),
       h('span', null, project !== null ? project.root : 'no project selected'),
+      project !== null ? h(CopyButton, { text: project.root, label: 'copy path' }) : null,
       h('span', { className: 'loom-spacer' }),
       state.notice ? h('span', { style: { color: 'var(--green)' } }, state.notice) : null,
       h('span', null, state.status ? `store ${state.status.home}` : ''),
       h('span', null, state.status ? `v${state.status.version}` : ''),
+      h('span', null, 'd dossier · ? keys'),
     ),
     state.error !== '' && state.error !== null
       ? h(
@@ -111,7 +292,8 @@ function Shell({ state, store }) {
           h(Button, { kind: 'ghost', onClick: () => store.dismissError() }, 'Dismiss'),
         )
       : null,
-    h(Dossier, { state, store, open: dossier, onClose: () => setDossier(false), focus: focusNode }),
+    help ? h(ShortcutHelp, { onClose: () => setHelp(false) }) : null,
+    h(Dossier, { state, store, open: dossier, onClose: () => setDossier(false), focus: focusNode, tab: dossierTab, onTab: (next) => { setDossierTab(next); writePrefs({ dossierTab: next }) } }),
   )
 }
 

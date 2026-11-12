@@ -24,7 +24,7 @@ const SCENES = [
   { label: 'board-inspect', query: 'scene=inspect', budgetMs: 12000, width: 1440, height: 900 },
   { label: 'board-selected', query: 'scene=select', budgetMs: 12000, width: 1440, height: 900 },
   { label: 'board-dossier', query: 'scene=dossier', budgetMs: 12000, width: 1440, height: 900 },
-  { label: 'board-narrow', query: '', budgetMs: 9000, width: 900, height: 1000 },
+  { label: 'board-narrow', query: 'frame=900', budgetMs: 9000, width: 900, height: 1000 },
 ]
 
 function findChrome() {

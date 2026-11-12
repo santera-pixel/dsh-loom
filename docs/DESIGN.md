@@ -80,3 +80,45 @@ mono, and the two orbit rings are the only decorative geometry in the panel.
 - No theme switcher: the board is its own dark instrument, and it says so.
 - No onboarding tour: the empty states say what to do next, and the add-project
   panel previews a folder before anything is indexed.
+
+## Quality of life
+
+The board remembers what you were doing and rewards the hands you already have.
+
+**Preferences** live under one versioned key, `loom.prefs.v1`, and are read
+best-effort — a blocked or full `localStorage` means "no preference", never a
+failure:
+
+| key | meaning |
+| --- | --- |
+| `selectedId` | the project open when you left |
+| `dossierTab` | the drawer tab you were using |
+| `heroKind` | the sphere filter (all / functions / files / types) |
+| `heroSpin` | whether the sphere keeps turning |
+
+**Keyboard** (ignored while a field has focus):
+
+| key | action |
+| --- | --- |
+| `d` | open or close the dossier |
+| `1` – `5` | switch dossier tab |
+| `r` | re-read the store |
+| `?` | the shortcut sheet |
+| `Esc` | close the dossier or the sheet |
+| `←` / `→` | cycle dossier tabs while it is open |
+
+**Copy** is one click and confirms in place: the project root (footer), the
+selected node's qualified name (inspector), a largest file's path, a package's
+directory, or the store root — the clipboard is written as-is, with a selection
+fallback when the async clipboard API is unavailable.
+
+**The sphere** offers four filters that narrow both nodes *and* edges (a hidden
+selection clears itself), a spin pause, and a reset to the opening pose. Clicking
+the active filter clears it.
+
+**Times** refresh on a 30 s ticker, so "12m ago" cannot freeze at the value it
+had when the page loaded.
+
+**Focus** moves into the dossier when it opens and returns to the control that
+opened it when it closes; the drawer is `aria-modal` and the sheet traps the
+same contract.

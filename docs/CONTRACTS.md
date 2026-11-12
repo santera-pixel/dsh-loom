@@ -264,3 +264,11 @@ properties (the board test asserts this), and everything collapses to 1 ms under
 
 Verified in the headless Chromium used for the screenshots: WebGL2 reports
 `webgl2`, `--disable-gpu` falls back to `canvas2d`, and the board still paints.
+
+## 10. Interface preferences
+
+`loom.prefs.v1` (in `localStorage`) holds four conveniences — the selected
+project, the dossier tab, the sphere filter and the spin toggle. It is never a
+source of truth: the store remains authoritative for projects, and a missing,
+corrupt or unwritable key just means the board opens with defaults. No panel
+state that the host owns (settings, index runs, graph data) may be cached there.

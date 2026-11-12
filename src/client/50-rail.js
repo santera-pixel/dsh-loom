@@ -1,6 +1,6 @@
 // Loom client — the left rail (projects) and the right column (totals, coverage).
 
-function ProjectRail({ state, store }) {
+function ProjectRail({ state, store, addInputId }) {
   const [root, setRoot] = React.useState('')
   const [name, setName] = React.useState('')
   const [preview, setPreview] = React.useState(null)
@@ -77,6 +77,7 @@ function ProjectRail({ state, store }) {
                     { className: 'loom-row', style: { gap: '6px' } },
                     h(Dot, { tone: entry.status === 'error' ? 'warn' : entry.nodes > 0 ? 'good' : undefined }),
                     h('span', { className: 'loom-mono loom-trunc' }, `${count(entry.nodes)} nodes · ${ago(entry.lastIndexedAt)}`),
+                    h(CopyButton, { text: entry.root, label: 'path', title: `Copy ${entry.root}` }),
                   ),
                 ),
               ),
@@ -93,13 +94,22 @@ function ProjectRail({ state, store }) {
         children: h(
           'div',
           { className: 'loom-col', style: { gap: '7px' } },
-          h('div', { className: 'loom-field' }, h(Label, null, 'Root'), h('input', { className: 'loom-input', placeholder: 'D:\\path\\to\\repo', value: root, onChange: (event) => setRoot(event.target.value) })),
+          h('div', { className: 'loom-field' }, h(Label, null, 'Root'), h('input', { id: addInputId, className: 'loom-input', placeholder: 'D:\\path\\to\\repo', value: root, onChange: (event) => setRoot(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') inspect() } })),
           h('div', { className: 'loom-field' }, h(Label, null, 'Name'), h('input', { className: 'loom-input', placeholder: 'optional', value: name, onChange: (event) => setName(event.target.value) })),
           h(
             'div',
             { className: 'loom-row', style: { gap: '6px' } },
-            h(Button, { onClick: inspect, disabled: inspecting || adding }, inspecting ? 'reading…' : 'Inspect'),
-            h(Button, { kind: 'primary', onClick: submit, disabled: adding || (preview !== null && preview.indexable === false) }, adding ? 'indexing…' : 'Index'),
+            h(Button, { onClick: inspect, disabled: inspecting || adding || root.trim() === '' }, inspecting ? 'reading…' : 'Inspect'),
+            h(
+              Button,
+              {
+                kind: 'primary',
+                onClick: submit,
+                title: root.trim() === '' ? 'Paste a folder path first' : undefined,
+                disabled: adding || root.trim() === '' || (preview !== null && preview.indexable === false),
+              },
+              adding ? 'indexing…' : 'Index',
+            ),
           ),
           error !== '' ? h('div', { className: 'loom-field-error' }, error) : null,
           preview !== null ? h(InspectPreview, { preview }) : null,
@@ -197,6 +207,7 @@ function SideColumn({ state }) {
                       h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, shortFile(entry.file)),
                       h('span', { className: 'loom-spacer' }),
                       h('em', { className: 'loom-mono loom-muted' }, count(entry.count)),
+                      h(CopyButton, { text: entry.file, label: 'path' }),
                     ),
                   ),
                 ),
@@ -318,7 +329,7 @@ function HealthList({ warnings, skipped, broken }) {
   )
 }
 
-function CardsRow({ state, store, onInspect, selected }) {
+function CardsRow({ state, store, onInspect, selected, onOpenTab }) {
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
   const stats = detail && detail.stats ? detail.stats : null
@@ -350,6 +361,7 @@ function CardsRow({ state, store, onInspect, selected }) {
         accent: 'var(--cyan)',
         count: data.count,
         tight: true,
+        actions: h(Button, { kind: 'ghost', onClick: () => onOpenTab('schema') }, 'query →'),
         children: h(
           React.Fragment,
           null,
@@ -373,6 +385,7 @@ function CardsRow({ state, store, onInspect, selected }) {
         accent: 'var(--violet)',
         count: byLabel.length,
         tight: true,
+        actions: h(Button, { kind: 'ghost', onClick: () => onOpenTab('schema') }, 'query →'),
         children: byLabel.length === 0 ? h(Empty, { title: 'No symbols', hint: 'Labels appear once the extractors run.' }) : h(Rose, { entries: byLabel, accent: '#a78bfa' }),
       },
     ),
@@ -384,6 +397,7 @@ function CardsRow({ state, store, onInspect, selected }) {
         accent: 'var(--green)',
         count: byType.length,
         tight: true,
+        actions: h(Button, { kind: 'ghost', onClick: () => onOpenTab('schema') }, 'query →'),
         children:
           byType.length === 0
             ? h(Empty, { title: 'No edges', hint: 'Imports, calls and heritage land here.' })
@@ -444,6 +458,7 @@ function ArchitectureCard({ projectId, project, arch }) {
           h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, entry.name || entry.dir),
           h('span', { className: 'loom-spacer' }),
           h('em', { className: 'loom-mono loom-muted' }, count(entry.files || 0)),
+          h(CopyButton, { text: entry.dir || entry.name || '', label: 'path' }),
         ),
       ),
     ),

@@ -121,8 +121,8 @@ function linkProgram(gl, vertexSource, fragmentSource) {
 const CHIP_ANCHORS = [
   { x: 15, y: 24 },
   { x: 86, y: 20 },
-  { x: 80, y: 76 },
-  { x: 19, y: 80 },
+  { x: 84, y: 58 },
+  { x: 14, y: 60 },
 ]
 const CHIP_ACCENTS = ['#ff2d95', '#22d3ee', '#a78bfa', '#f59e0b']
 
@@ -131,7 +131,7 @@ const CHIP_ACCENTS = ['#ff2d95', '#22d3ee', '#a78bfa', '#f59e0b']
  * pulsing shell; the same geometry is drawn on a 2D context when WebGL2 is not
  * available, so the hero degrades instead of disappearing.
  */
-function HeroSphere({ nodes, edges, selected, onSelect }) {
+function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
   const wrapRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const glRef = React.useRef(null)
@@ -141,6 +141,19 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
   const viewRef = React.useRef({ yaw: 0.6, pitch: 0.22, zoom: 1, dragging: false, lx: 0, ly: 0, userMoved: false })
   const dataRef = React.useRef(data)
   dataRef.current = data
+  // Spin and "reset view" are written straight onto the live view object the
+  // render loop owns, so toggling them never restarts the renderer.
+  React.useLayoutEffect(() => {
+    viewRef.current.spin = spin !== false
+  }, [spin])
+  React.useEffect(() => {
+    const view = viewRef.current
+    view.yaw = 0.6
+    view.pitch = 0.22
+    view.zoom = 1
+    view.dragging = false
+    view.userMoved = false
+  }, [resetToken])
   const selectedRef = React.useRef(selected)
   selectedRef.current = selected
   const onSelectRef = React.useRef(onSelect)
@@ -450,7 +463,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     if (!running) return
     const view = viewRef.current
     const now = reduced ? 0 : (performance.now() - started) / 1000
-    if (!reduced && view.dragging === false) view.yaw += 0.0022
+    if (!reduced && view.spin !== false && view.dragging === false) view.yaw += 0.0022
     const matrix = rotationMatrix(view.yaw, view.pitch)
     const pulse = 0.5 + 0.5 * Math.sin(now * 1.5)
     const breath = 1 + Math.sin(now * 0.9) * 0.014
@@ -616,7 +629,7 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
     if (!running) return
     const view = viewRef.current
     const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0
-    if (!reduced && view.dragging === false) view.yaw += 0.0022
+    if (!reduced && view.spin !== false && view.dragging === false) view.yaw += 0.0022
     const matrix = rotationMatrix(view.yaw, view.pitch)
     const breath = 1 + Math.sin(now * 0.9) * 0.014
     const aspect = Math.max(0.3, size.width / Math.max(1, size.height))

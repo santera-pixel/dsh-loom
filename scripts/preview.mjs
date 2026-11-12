@@ -89,6 +89,12 @@ window.__ModuleLoader__ = {
 
 const mountScript = `// Render the real board against the captured payloads, then drive one state.
 (function () {
+  // A screenshot can ask for a different frame size: the panel's responsive
+  // rules are only honest if the frame inside the window is that width too.
+  const frameWidth = new URLSearchParams(location.search).get('frame')
+  if (frameWidth !== null && /^[0-9]{3,4}$/.test(frameWidth)) {
+    document.documentElement.style.setProperty('--frame-w', frameWidth + 'px')
+  }
   // Screenshots cannot show the console; keep the first failure in the DOM so
   // --dump-dom can report it.
   const report = (where, error) => {
@@ -208,6 +214,25 @@ const mountScript = `// Render the real board against the captured payloads, the
       await wait(900)
     }
     await wait(600)
+    // ?metrics=1 reports the boxes the panel actually got, so a responsive
+    // claim can be checked instead of eyeballed.
+    if (new URLSearchParams(location.search).get('metrics') === '1') {
+      const w = (selector) => {
+        const element = document.querySelector(selector)
+        return element ? Math.round(element.getBoundingClientRect().width) : -1
+      }
+      document.title = 'METRICS ' + JSON.stringify({
+        vw: innerWidth,
+        frame: w('#frame'),
+        loom: w('.loom'),
+        top: w('.loom-top'),
+        main: w('.loom-main'),
+        hero: w('.loom-hero'),
+        cards: w('.loom-cards'),
+        topKids: [...document.querySelectorAll('.loom-top > *')].map((element) => Math.round(element.getBoundingClientRect().width)),
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      })
+    }
     document.documentElement.setAttribute('data-shot-ready', '1')
   })()
 })()
@@ -268,7 +293,7 @@ function page(configJson) {
 <style>
   html, body { margin: 0; padding: 0; background: #07080c; }
   body { font-family: "Segoe UI", system-ui, sans-serif; }
-  #frame { width: 1440px; height: 900px; display: flex; flex-direction: column; }
+  #frame { width: var(--frame-w, 1440px); height: var(--frame-h, 900px); display: flex; flex-direction: column; }
   #bar { height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #0b0d12; border-bottom: 1px solid rgba(232,237,245,.09); color: #5b6575; font-size: 12px; }
   #bar .dot { width: 9px; height: 9px; border-radius: 50%; background: #ff2d95; box-shadow: 0 0 10px #ff2d95; }
   #bar .name { color: #e8edf5; font-weight: 600; }

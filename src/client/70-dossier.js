@@ -227,20 +227,44 @@ function SettingsPanel({ state, store }) {
   )
 }
 
-function Dossier({ state, store, open, onClose, focus }) {
-  const [tab, setTab] = React.useState('trace')
+function Dossier({ state, store, open, onClose, focus, tab, onTab }) {
   const detail = state.detail
   const projectId = detail && detail.project ? detail.project.id : ''
   const defaultFrom = focus !== null && focus !== undefined && typeof focus.qname === 'string' ? focus.qname : ''
+  const drawerRef = React.useRef(null)
+  const openerRef = React.useRef(null)
+
+  // Focus moves into the drawer and returns to whatever opened it, so a
+  // keyboard user is never dropped back at the top of the document.
+  React.useEffect(() => {
+    if (!open) return undefined
+    openerRef.current = document.activeElement
+    const node = drawerRef.current
+    if (node !== null && typeof node.focus === 'function') node.focus()
+    return () => {
+      const opener = openerRef.current
+      if (opener !== null && opener !== undefined && typeof opener.focus === 'function') opener.focus()
+    }
+  }, [open])
 
   React.useEffect(() => {
     if (!open) return undefined
     const onKey = (event) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        onClose()
+        return
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      const index = DOSSIER_TABS.findIndex((entry) => entry.id === tab)
+      const next = DOSSIER_TABS[(index + (event.key === 'ArrowRight' ? 1 : DOSSIER_TABS.length - 1)) % DOSSIER_TABS.length]
+      if (next !== undefined) {
+        onTab(next.id)
+        event.preventDefault()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open, onClose, tab, onTab])
 
   if (!open) return null
   const active = DOSSIER_TABS.find((entry) => entry.id === tab) || DOSSIER_TABS[0]
@@ -250,7 +274,7 @@ function Dossier({ state, store, open, onClose, focus }) {
     { className: 'loom-drawer-scrim', onClick: onClose },
     h(
       'aside',
-      { className: 'loom-drawer', role: 'dialog', 'aria-label': 'Loom dossier', onClick: (event) => event.stopPropagation() },
+      { className: 'loom-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Loom dossier', tabIndex: -1, ref: drawerRef, onClick: (event) => event.stopPropagation() },
       h(
         'div',
         { className: 'loom-drawer-head' },
@@ -270,7 +294,7 @@ function Dossier({ state, store, open, onClose, focus }) {
               role: 'tab',
               'aria-selected': entry.id === active.id,
               className: `loom-tab${entry.id === active.id ? ' is-active' : ''}`,
-              onClick: () => setTab(entry.id),
+              onClick: () => onTab(entry.id),
             },
             h(Icon, { name: entry.icon, size: 12 }),
             entry.label,

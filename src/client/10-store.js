@@ -107,7 +107,13 @@ function createStore() {
         if (disposed) return
         const projects = Array.isArray(status.projects) ? status.projects : []
         set({ status, loading: false, ready: true })
-        const chosen = projects.find((project) => project.nodes > 0) ?? projects[0]
+        // Resume where the user was: the saved project when it still exists,
+        // otherwise the newest indexed one.
+        const saved = pref('selectedId', '')
+        const chosen =
+          (typeof saved === 'string' ? projects.find((project) => project.id === saved) : undefined) ??
+          projects.find((project) => project.nodes > 0) ??
+          projects[0]
         if (chosen !== undefined) await store.selectProject(chosen.id)
       } catch (error) {
         if (!disposed) set({ loading: false, ready: true, error: error instanceof Error ? error.message : String(error) })
@@ -127,6 +133,7 @@ function createStore() {
     },
 
     async selectProject(projectId) {
+      writePrefs({ selectedId: projectId })
       if (projectId === state.selectedId && state.detail !== null) return
       set({ selectedId: projectId, detail: null, graph: null })
       try {
