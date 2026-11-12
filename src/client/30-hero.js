@@ -13,7 +13,10 @@ uniform float uAspect;
 uniform float uFit;
 uniform float uBreath;
 uniform float uFade;
+uniform float uPulse;
+uniform float uChaos;
 varying float vGlow;
+varying float vPulse;
 varying float vKind;
 varying float vSel;
 void main() {
@@ -21,8 +24,12 @@ void main() {
   float depth = 1.0 + p.z * 0.35;
   gl_Position = vec4(vec2(p.x / depth / uAspect, p.y / depth) * uZoom * uFit, 0.0, 1.0);
   float twinkle = 0.7 + 0.3 * sin(uTime * (0.9 + aRand * 2.2) + aRand * 31.4);
-  gl_PointSize = uSize * (0.62 + aRand * 1.25) * twinkle / depth * mix(1.0, 3.4, aSel);
-  vGlow = twinkle;
+  // Chaos is the indexing state: every dot gets its own fast, uneven flicker,
+  // so the shell stutters instead of breathing.
+  float flicker = 1.0 + uChaos * (0.5 * sin(uTime * (6.0 + aRand * 17.0) + aRand * 97.0) + (aRand - 0.5) * 0.9);
+  gl_PointSize = uSize * (0.62 + aRand * 1.25) * twinkle * (0.94 + 0.18 * uPulse) * max(0.25, flicker) / depth * mix(1.0, 3.4, aSel);
+  vGlow = twinkle * (0.72 + 0.46 * uPulse);
+  vPulse = uPulse;
   vKind = aKind;
   vSel = aSel;
 }
@@ -32,6 +39,7 @@ const HERO_FRAGMENT = `
 precision mediump float;
 uniform float uFade;
 varying float vGlow;
+varying float vPulse;
 varying float vKind;
 varying float vSel;
 void main() {
@@ -45,7 +53,7 @@ void main() {
   ink = mix(ink, vec3(1.0, 0.98, 1.0), vSel * 0.9);
   float alpha = core * (0.62 + vGlow * 0.38);
   alpha = mix(alpha, min(1.0, alpha + 0.4), vSel) * uFade;
-  gl_FragColor = vec4(ink * (1.0 + core * 1.35 + vSel * 0.6), alpha);
+  gl_FragColor = vec4(ink * (0.8 + vPulse * 0.24 + core * (1.0 + vPulse * 0.45) + vSel * 0.6), alpha);
 }
 `
 
@@ -78,14 +86,16 @@ precision mediump float;
 varying vec2 vUv;
 uniform vec3 uColor;
 uniform float uPulse;
+uniform float uCore;
 uniform float uAspect;
 void main() {
   float d = length(vUv * vec2(uAspect, 1.0));
   float halo = smoothstep(0.88, 0.0, d);
-  float core = smoothstep(0.17, 0.0, d);
-  float alpha = halo * halo * halo * 0.22 + core * 0.55;
-  vec3 ink = mix(vec3(1.0, 0.88, 0.95), uColor, smoothstep(0.0, 0.17, d));
-  gl_FragColor = vec4(ink * (0.85 + uPulse * 0.4), alpha * (0.85 + uPulse * 0.15));
+  float coreRadius = 0.17 * uCore;
+  float core = smoothstep(coreRadius, 0.0, d);
+  float alpha = halo * halo * halo * (0.16 + uPulse * 0.14) + core * (0.45 + uPulse * 0.25);
+  vec3 ink = mix(vec3(1.0, 0.88, 0.95), uColor, smoothstep(0.0, coreRadius, d));
+  gl_FragColor = vec4(ink * (0.55 + uPulse * 1.05), alpha * (0.6 + uPulse * 0.55));
 }
 `
 
@@ -131,7 +141,7 @@ const CHIP_ACCENTS = ['#ff2d95', '#22d3ee', '#a78bfa', '#f59e0b']
  * pulsing shell; the same geometry is drawn on a 2D context when WebGL2 is not
  * available, so the hero degrades instead of disappearing.
  */
-function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
+function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken, indexing }) {
   const wrapRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const glRef = React.useRef(null)
@@ -156,10 +166,13 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
     view.zoom = 1
     view.dragging = false
     view.userMoved = false
-    view.clock = 0
   }, [resetToken])
   const selectedRef = React.useRef(selected)
   selectedRef.current = selected
+  // The render loop reads this, so an indexing run starts collapsing without
+  // tearing down and rebuilding the GL context.
+  const indexingRef = React.useRef(indexing === true)
+  indexingRef.current = indexing === true
   const onSelectRef = React.useRef(onSelect)
   onSelectRef.current = onSelect
 
@@ -257,7 +270,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
     if (gl !== null && typeof gl.createShader === 'function') {
       try {
         setRenderer('webgl2')
-        return runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, onSelectRef, reduced, dpr)
+        return runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, indexingRef, reduced, dpr)
       } catch (error) {
         console.error('[dsh-loom] webgl2 hero failed, falling back to 2D', error)
       }
@@ -268,7 +281,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
       return undefined
     }
     setRenderer('canvas2d')
-    return runCanvas2d(context2d, canvas, size, canvasRef, viewRef, dataRef, selectedRef, onSelectRef, reduced, dpr)
+    return runCanvas2d(context2d, canvas, size, canvasRef, viewRef, dataRef, selectedRef, indexingRef, reduced, dpr)
   }, [size.width, size.height])
 
   const anchors = data.hubs.map((hub, index) => ({ hub, ...CHIP_ANCHORS[index % CHIP_ANCHORS.length], accent: CHIP_ACCENTS[index % CHIP_ACCENTS.length] }))
@@ -372,6 +385,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
               : 'rotating'
             : 'paused',
         ),
+        indexing === true ? h('span', { className: 'loom-hero-state is-hot' }, 'indexing · collapsing') : null,
         selectedNode !== null
           ? h('span', { className: 'loom-hero-selected' }, 'selected · ', h('b', null, selectedNode.name), ` · ${selectedNode.label}`)
           : h('span', { className: 'loom-hero-hint' }, 'click any dot to inspect it'),
@@ -388,7 +402,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken }) {
   )
 }
 
-function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, reduced, dpr) {
+function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, indexingRef, reduced, dpr) {
   const pointProgram = linkProgram(gl, HERO_VERTEX, HERO_FRAGMENT)
   const lineProgram = linkProgram(gl, LINE_VERTEX, LINE_FRAGMENT)
   const glowProgram = linkProgram(gl, GLOW_VERTEX, GLOW_FRAGMENT)
@@ -457,9 +471,9 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     for (const name of names) result[name] = gl.getUniformLocation(program, name)
     return result
   }
-  const pointUniforms = locate(pointProgram, ['uRot', 'uTime', 'uSize', 'uZoom', 'uAspect', 'uFit', 'uBreath', 'uFade'])
+  const pointUniforms = locate(pointProgram, ['uRot', 'uTime', 'uSize', 'uZoom', 'uAspect', 'uFit', 'uBreath', 'uFade', 'uPulse', 'uChaos'])
   const lineUniforms = locate(lineProgram, ['uRot', 'uZoom', 'uColor', 'uAspect', 'uFit'])
-  const glowUniforms = locate(glowProgram, ['uColor', 'uPulse', 'uAspect'])
+  const glowUniforms = locate(glowProgram, ['uColor', 'uPulse', 'uCore', 'uAspect'])
   const leadUniforms = locate(leadProgram, ['uColor'])
 
   gl.enable(gl.BLEND)
@@ -483,17 +497,36 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     lastStamp = nowMs
     const animating = view.animate !== false
     const motionScale = reduced ? 0.5 : 1
-    if (animating) {
-      view.clock = (view.clock || 0) + delta * motionScale
-      if (view.dragging === false) view.yaw += delta * HERO_SPIN_RATE * motionScale
+    // The beat runs even when the spin is paused: the toggle says "spin", not
+    // "animate". Reduced motion slows the beat inside heroMotion, never stops it.
+    // Timestamp-driven: a throttled tab (or headless virtual time) still
+    // finishes the collapse on schedule instead of inching forward per frame.
+    const seconds = nowMs / 1000
+    if (animating && view.dragging === false) view.yaw += delta * HERO_SPIN_RATE * motionScale
+    const wanted = indexingRef.current === true
+    if (wanted !== view.indexing) {
+      if (wanted === true) {
+        view.mode = 'indexing'
+        view.sinceSec = seconds
+      } else if (view.mode === 'indexing') {
+        view.mode = 'recovering'
+        view.sinceSec = seconds
+      }
+      view.indexing = wanted
     }
-    const now = view.clock || 0
+    const motion = heroMotion(seconds, { mode: view.mode === undefined ? 'idle' : view.mode, since: view.sinceSec === undefined ? 0 : view.sinceSec, reduced })
+    if (motion.mode === 'idle' && view.mode !== undefined && view.mode !== 'idle') view.mode = 'idle'
+    const now = seconds * motionScale
     const matrix = rotationMatrix(view.yaw, view.pitch)
-    const pulse = animating ? 0.5 + 0.5 * Math.sin(now * 1.5) : 0.5
-    const breath = animating ? 1 + Math.sin(now * 0.9) * 0.014 : 1
+    const pulse = motion.pulse
+    const breath = motion.scale
     if (canvasRef.current && canvasRef.current.dataset) {
       canvasRef.current.dataset.yaw = view.yaw.toFixed(3)
       canvasRef.current.dataset.animating = animating ? '1' : '0'
+      canvasRef.current.dataset.pulse = Number(breath).toFixed(4)
+      canvasRef.current.dataset.glow = Number(pulse).toFixed(4)
+      canvasRef.current.dataset.mode = motion.mode
+      canvasRef.current.dataset.chaos = Number(motion.chaos || 0).toFixed(3)
     }
 
     gl.viewport(0, 0, canvas.width, canvas.height)
@@ -503,6 +536,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.useProgram(glowProgram)
     gl.uniform3f(glowUniforms.uColor, 1.0, 0.18, 0.55)
     gl.uniform1f(glowUniforms.uPulse, pulse)
+    gl.uniform1f(glowUniforms.uCore, 0.82 + motion.glow * 0.5)
     gl.uniform1f(glowUniforms.uAspect, aspect)
     gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer)
     const corner = gl.getAttribLocation(glowProgram, 'aCorner')
@@ -516,7 +550,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.uniform1f(lineUniforms.uZoom, view.zoom)
     gl.uniform1f(lineUniforms.uAspect, aspect)
     gl.uniform1f(lineUniforms.uFit, HERO_FIT)
-    gl.uniform4f(lineUniforms.uColor, 0.34, 0.68, 0.86, 0.16)
+    gl.uniform4f(lineUniforms.uColor, 0.34, 0.68, 0.86, 0.09 + motion.glow * 0.13)
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuffer)
     const linePos = gl.getAttribLocation(lineProgram, 'aPos')
     gl.enableVertexAttribArray(linePos)
@@ -528,7 +562,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     ringBuffers.forEach((buffer, index) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
       gl.vertexAttribPointer(linePos, 3, gl.FLOAT, false, 0, 0)
-      gl.uniform4f(lineUniforms.uColor, index === 0 ? 0.55 : 0.95, index === 0 ? 0.85 : 0.45, index === 0 ? 1.0 : 0.75, index === 0 ? 0.8 : 0.6)
+      gl.uniform4f(lineUniforms.uColor, index === 0 ? 0.55 : 0.95, index === 0 ? 0.85 : 0.45, index === 0 ? 1.0 : 0.75, (index === 0 ? 0.8 : 0.6) * (0.55 + motion.glow * 0.6))
       gl.drawArrays(gl.LINE_LOOP, 0, 128)
     })
 
@@ -536,12 +570,14 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.useProgram(pointProgram)
     gl.uniformMatrix3fv(pointUniforms.uRot, false, matrix)
     gl.uniform1f(pointUniforms.uTime, now)
-    gl.uniform1f(pointUniforms.uSize, 7.4 * dpr)
+    gl.uniform1f(pointUniforms.uSize, 6.2 * dpr * motion.size)
     gl.uniform1f(pointUniforms.uFade, 1)
     gl.uniform1f(pointUniforms.uZoom, view.zoom)
     gl.uniform1f(pointUniforms.uAspect, aspect)
     gl.uniform1f(pointUniforms.uFit, HERO_FIT)
     gl.uniform1f(pointUniforms.uBreath, breath)
+    gl.uniform1f(pointUniforms.uPulse, pulse)
+    gl.uniform1f(pointUniforms.uChaos, motion.chaos || 0)
     const posAttr = gl.getAttribLocation(pointProgram, 'aPos')
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.pos)
     gl.enableVertexAttribArray(posAttr)
@@ -569,8 +605,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
 
     // Dust: the same shell, smaller and dimmer, so the sphere has body.
     if (data.dustCount > 0) {
-      gl.uniform1f(pointUniforms.uSize, 2.6 * dpr)
-      gl.uniform1f(pointUniforms.uFade, 0.42)
+      gl.uniform1f(pointUniforms.uSize, 2.2 * dpr * motion.size)
+      gl.uniform1f(pointUniforms.uFade, 0.36)
       gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.pos)
       gl.vertexAttribPointer(posAttr, 3, gl.FLOAT, false, 0, 0)
       gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.rand)
@@ -650,7 +686,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
   }
 }
 
-function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selectedRef, reduced, dpr) {
+function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selectedRef, indexingRef, reduced, dpr) {
   let frame = 0
   let running = true
   let lastStamp = 0
@@ -663,26 +699,43 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
     lastStamp = nowMs
     const animating = view.animate !== false
     const motionScale = reduced ? 0.5 : 1
-    if (animating) {
-      view.clock = (view.clock || 0) + delta * motionScale
-      if (view.dragging === false) view.yaw += delta * HERO_SPIN_RATE * motionScale
+    // Timestamp-driven: a throttled tab (or headless virtual time) still
+    // finishes the collapse on schedule instead of inching forward per frame.
+    const seconds = nowMs / 1000
+    if (animating && view.dragging === false) view.yaw += delta * HERO_SPIN_RATE * motionScale
+    const wanted = indexingRef.current === true
+    if (wanted !== view.indexing) {
+      if (wanted === true) {
+        view.mode = 'indexing'
+        view.sinceSec = seconds
+      } else if (view.mode === 'indexing') {
+        view.mode = 'recovering'
+        view.sinceSec = seconds
+      }
+      view.indexing = wanted
     }
-    const now = view.clock || 0
+    const motion = heroMotion(seconds, { mode: view.mode === undefined ? 'idle' : view.mode, since: view.sinceSec === undefined ? 0 : view.sinceSec, reduced })
+    if (motion.mode === 'idle' && view.mode !== undefined && view.mode !== 'idle') view.mode = 'idle'
+    const now = seconds * motionScale
     const matrix = rotationMatrix(view.yaw, view.pitch)
-    const breath = animating ? 1 + Math.sin(now * 0.9) * 0.014 : 1
+    const breath = motion.scale
     const aspect = Math.max(0.3, size.width / Math.max(1, size.height))
     if (canvasRef.current && canvasRef.current.dataset) {
       canvasRef.current.dataset.yaw = view.yaw.toFixed(3)
       canvasRef.current.dataset.animating = animating ? '1' : '0'
+      canvasRef.current.dataset.pulse = Number(breath).toFixed(4)
+      canvasRef.current.dataset.glow = Number(motion.pulse).toFixed(4)
+      canvasRef.current.dataset.mode = motion.mode
+      canvasRef.current.dataset.chaos = Number(motion.chaos || 0).toFixed(3)
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0)
     context.clearRect(0, 0, size.width, size.height)
     const cx = size.width / 2
     const cy = size.height / 2
     const radius = Math.min(size.width, size.height) * 0.42
-    const glow = context.createRadialGradient(cx, cy, 0, cx, cy, radius * 1.1)
-    glow.addColorStop(0, 'rgba(255,45,149,0.55)')
-    glow.addColorStop(0.35, 'rgba(255,45,149,0.12)')
+    const glow = context.createRadialGradient(cx, cy, 0, cx, cy, radius * (0.95 + motion.glow * 0.3))
+    glow.addColorStop(0, `rgba(255,45,149,${(0.32 + motion.pulse * 0.4).toFixed(3)})`)
+    glow.addColorStop(0.35, `rgba(255,45,149,${(0.06 + motion.pulse * 0.12).toFixed(3)})`)
     glow.addColorStop(1, 'rgba(255,45,149,0)')
     context.fillStyle = glow
     context.fillRect(0, 0, size.width, size.height)
@@ -714,8 +767,10 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
       const y = cy + point.y * radius
       const isSelected = index === selected
       const twinkle = reduced ? 1 : 0.7 + 0.3 * Math.sin(now * (0.9 + data.random[index] * 2.2) + data.random[index] * 31.4)
-      const sizePx = ((0.9 + data.random[index] * 1.5) / point.depth) * twinkle * (isSelected ? 3.4 : 1)
-      context.globalAlpha = isSelected ? 1 : Math.max(0.25, (0.85 / point.depth) * twinkle)
+      const chaos = motion.chaos || 0
+      const flicker = 1 + chaos * (Math.sin(now * (6 + data.random[index] * 17) + data.random[index] * 97) * 0.5)
+      const sizePx = ((0.9 + data.random[index] * 1.5) / point.depth) * twinkle * flicker * (0.88 + motion.pulse * 0.32) * (isSelected ? 3.4 : 1)
+      context.globalAlpha = isSelected ? 1 : Math.max(0.2, (0.85 / point.depth) * twinkle * (0.72 + motion.pulse * 0.45) * flicker)
       context.fillStyle = isSelected ? '#ffffff' : data.kinds[index] > 0.45 ? '#ff2d95' : '#dbe4f0'
       context.beginPath()
       context.arc(x, y, sizePx, 0, Math.PI * 2)

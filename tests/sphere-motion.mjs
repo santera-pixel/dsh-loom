@@ -88,7 +88,7 @@ try {
     return reply.result?.result?.value
   }
 
-  const readCanvas = "(() => { const c = document.querySelector('.loom-hero canvas'); return c === null ? null : { yaw: Number(c.dataset.yaw), animating: c.dataset.animating, renderer: c.dataset.renderer } })()"
+  const readCanvas = "(() => { const c = document.querySelector('.loom-hero canvas'); return c === null ? null : { yaw: Number(c.dataset.yaw), animating: c.dataset.animating, renderer: c.dataset.renderer, pulse: Number(c.dataset.pulse), glow: Number(c.dataset.glow), mode: c.dataset.mode, chaos: Number(c.dataset.chaos) } })()"
   await sleep(2600)
   const first = await evaluate(readCanvas)
   checker.check('the hero mounted', first !== null)
@@ -101,6 +101,28 @@ try {
   checker.check('the sphere rotates over 1.4 s', delta > 0.02, `yaw ${first && first.yaw} -> ${second && second.yaw} (delta ${delta.toFixed(3)})`)
   console.log(`sphere-motion: yaw delta ${delta.toFixed(3)} rad in 1.4 s with renderer=${first && first.renderer}`)
 
+  // The pulse is written to the canvas dataset every frame, so it can be
+  // measured from the live renderer rather than from the math module.
+  const pulses = []
+  for (let index = 0; index < 30; index += 1) {
+    pulses.push(await evaluate(readCanvas))
+    await sleep(85)
+  }
+  const usable = pulses.filter((entry) => entry !== null)
+  const values = usable.map((entry) => entry.pulse)
+  checker.check('the renderer reports a pulse every frame', usable.length >= 25 && values.every((value) => Number.isFinite(value)), `${usable.length} samples`)
+  const pulseSwing = values.length > 0 ? Math.max(...values) - Math.min(...values) : 0
+  checker.check('the sphere pulses over 2.5 s', pulseSwing >= 0.02, `scale swing ${pulseSwing.toFixed(4)}`)
+  const glowValues = usable.map((entry) => entry.glow)
+  let turns = 0
+  for (let index = 2; index < glowValues.length; index += 1) {
+    if (Math.sign(glowValues[index] - glowValues[index - 1]) !== Math.sign(glowValues[index - 1] - glowValues[index - 2])) turns += 1
+  }
+  checker.check('the pulse turns over instead of ramping', turns >= 2, `${turns} direction changes in glow: ${glowValues.map((value) => value.toFixed(2)).join(' ')}`)
+  checker.check('the glow swings over 2.5 s', Math.max(...glowValues) - Math.min(...glowValues) >= 0.3, `glow swing ${(Math.max(...glowValues) - Math.min(...glowValues)).toFixed(3)}`)
+  checker.check('the resting mode is reported', usable.every((entry) => entry.mode === 'idle'), usable.map((entry) => entry.mode).slice(0, 3).join(','))
+  console.log(`sphere-motion: pulse swing ${pulseSwing.toFixed(4)} scale, ${turns} direction changes in 2.5 s`)
+
   // Pause via the real control, then confirm the camera stops.
   const clicked = await evaluate("(() => { const b = Array.from(document.querySelectorAll('.loom-hero-controls button')).find((el) => (el.textContent || '').trim() === 'spin on'); if (b === undefined) return false; b.click(); return true })()")
   checker.check('the spin control is reachable', clicked === true)
@@ -111,6 +133,18 @@ try {
   const drift = (pausedA === null || pausedB === null) ? -1 : pausedB.yaw - pausedA.yaw
   checker.check('pausing stops the rotation', drift >= 0 && drift < 0.01, `drift ${drift.toFixed(4)}`)
   checker.check('the paused state is reported', pausedB !== null && pausedB.animating === '0', `animating=${pausedB && pausedB.animating}`)
+
+  // An indexing run collapses the sphere. ?indexing=1 makes the captured
+  // project answer like a run in flight, so this is the real component path.
+  const indexingUrl = new URL(pathToFileURL(preview).href)
+  indexingUrl.searchParams.set('indexing', '1')
+  await evaluate(`location.href = ${JSON.stringify(indexingUrl.href)}`)
+  await sleep(3200)
+  const collapsed = await evaluate(readCanvas)
+  checker.check('an indexing run is reported to the hero', collapsed !== null && collapsed.mode === 'indexing', `mode=${collapsed && collapsed.mode}`)
+  checker.check('the sphere collapses while indexing', collapsed !== null && collapsed.pulse <= 0.62, `scale ${collapsed && collapsed.pulse}`)
+  checker.check('the collapse reports chaos', collapsed !== null && collapsed.chaos >= 0.9, `chaos ${collapsed && collapsed.chaos}`)
+  console.log(`sphere-motion: indexing mode=${collapsed && collapsed.mode} scale=${collapsed && collapsed.pulse} chaos=${collapsed && collapsed.chaos}`)
 } catch (error) {
   checker.check('the CDP probe completed', false, String(error && error.message ? error.message : error).slice(0, 300))
 } finally {

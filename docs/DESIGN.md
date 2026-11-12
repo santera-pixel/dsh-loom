@@ -122,3 +122,38 @@ had when the page loaded.
 **Focus** moves into the dossier when it opens and returns to the control that
 opened it when it closes; the drawer is `aria-modal` and the sheet traps the
 same contract.
+
+## Motion
+
+The hero's beat is measured from the reference recording, not tuned by eye. Its
+magenta core and the shell's lit fraction were sampled over 310 frames at 30 fps
+and analysed:
+
+| measurement | value |
+| --- | --- |
+| fundamental | 0.58 Hz (1.72 s) |
+| close second frequency | 0.48 Hz (2.07 s) |
+| shell swell | 0.29 Hz (3.44 s) |
+| second harmonic | 0.75 of the fundamental |
+
+Two close frequencies plus a strong harmonic are what make the reference's cycles
+unequal and its attack sharp; a single sine at 1.7 s reads as even and lifeless
+beside it. `src/client/25-hero-pulse.js` holds that model:
+
+- **Resting** — a phase-modulated 0.58 Hz beat with a 0.48 Hz drift and a
+  0.29 Hz swell, ±3% scale travel, and a glow swing of 0.55–1.0.
+- **Indexing** — the sphere collapses to 42% over 0.9 s while three
+  incommensurate oscillations (11.7 / 17.3 / 23.9 rad/s) shake its scale and
+  brightness; each dot also flickers on its own phase.
+- **Recovering** — one overshoot to about 1.04, settling by 1.4 s, then the
+  resting beat resumes on its own.
+- **Reduced motion** — the beat is slower (×0.55) and its travel softer (×0.72),
+  never frozen.
+- **Timing** — the beat and the collapse read the frame timestamp, so a
+  throttled tab still finishes the collapse on schedule instead of inching
+  forward a frame at a time.
+
+`tests/hero-pulse.mjs` asserts the frequencies, the unequal cycles, the skewed
+attack, the collapse depth and shake, the overshoot and the reduced variant;
+`tests/sphere-motion.mjs` measures the live canvas in Chromium, including a
+page that reports a run in flight.

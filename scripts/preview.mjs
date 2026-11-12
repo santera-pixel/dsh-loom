@@ -115,6 +115,20 @@ const mountScript = `// Render the real board against the captured payloads, the
   // only ever had two of them, which is how traceFrom came through undefined.
   const route = window.__LOOM_PAYLOAD__
   const routes = window.__LOOM_PAYLOAD__.routes
+  // ?indexing=1 makes the captured project answer like a run in flight, so the
+  // hero's collapse can be measured in a real browser without faking the DOM.
+  if (new URLSearchParams(location.search).get('indexing') === '1') {
+    const projectId = route.projectId
+    const status = routes['/dsh-loom/status']
+    const detail = routes['/dsh-loom/projects/' + projectId]
+    if (status !== undefined && Array.isArray(status.projects)) {
+      for (const project of status.projects) if (project.id === projectId) project.status = 'indexing'
+    }
+    if (detail !== undefined && detail.project !== undefined) detail.project.status = 'indexing'
+    if (detail !== undefined) {
+      detail.run = { id: 'run_preview', projectId, phase: 'extracting', filesSeen: 420, filesDone: 180, filesTotal: 900, symbols: 0, nodes: 0, edges: 0, startedAt: Date.now(), finishedAt: 0, error: '', cancelled: false }
+    }
+  }
   const answer = (value) => ({
     ok: true,
     status: 200,

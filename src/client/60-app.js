@@ -18,12 +18,21 @@ const SHORTCUTS = [
   ['click a dot', 'inspect that node'],
 ]
 
-function TopBar({ state, store, onDossier, onHelp, onAdd }) {
+/** Is a run in flight for the selected project? The sphere collapses on this. */
+function indexingOf(detail) {
+  if (detail === null || detail === undefined) return false
+  const project = detail.project
+  if (project === null || project === undefined) return false
+  if (project.status === 'indexing') return true
+  const run = detail.run
+  return run !== null && run !== undefined && run.phase !== 'done' && run.phase !== 'cancelled' && run.phase !== 'failed'
+}
+
+function TopBar({ state, store, indexing, onDossier, onHelp, onAdd }) {
   const projects = state.status && Array.isArray(state.status.projects) ? state.status.projects : []
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
   const stats = detail && detail.stats ? detail.stats : null
-  const indexing = project !== null && (project.status === 'indexing' || (detail.run !== null && detail.run !== undefined && detail.run.phase !== 'done' && detail.run.phase !== 'cancelled'))
 
   return h(
     'div',
@@ -166,6 +175,7 @@ function Shell({ state, store }) {
   const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : []
   const edges = graph && Array.isArray(graph.edges) ? graph.edges : []
   const projectId = project !== null ? project.id : ''
+  const indexing = indexingOf(detail)
   const activeKind = HERO_KINDS.find((entry) => entry.id === kind) || HERO_KINDS[0]
 
   const shownNodes = React.useMemo(
@@ -265,7 +275,7 @@ function Shell({ state, store }) {
   return h(
     'div',
     { className: 'loom' },
-    h(TopBar, { state, store, onDossier: () => openDossier(), onHelp: () => setHelp(true), onAdd: addProject }),
+    h(TopBar, { state, store, indexing, onDossier: () => openDossier(), onHelp: () => setHelp(true), onAdd: addProject }),
     h(
       'div',
       { className: 'loom-main' },
@@ -280,7 +290,7 @@ function Shell({ state, store }) {
           onSpin: toggleSpin,
           onReset: () => setResetToken((value) => value + 1),
         }),
-        h(HeroSphere, { nodes: shownNodes, edges: shownEdges, selected: selectedNode, onSelect: inspect, spin, resetToken }),
+        h(HeroSphere, { nodes: shownNodes, edges: shownEdges, selected: selectedNode, onSelect: inspect, spin, resetToken, indexing }),
         selectedNode !== '' ? h(NodePeek, { projectId, nodeId: selectedNode, node: focusNode, onClose: () => setSelectedNode('') }) : null,
       ),
       h(SideColumn, { state }),
