@@ -79,6 +79,20 @@ function heroData(nodes, edges) {
     edgePositions[index * 3 + 1] = positions[nodeIndex * 3 + 1]
     edgePositions[index * 3 + 2] = positions[nodeIndex * 3 + 2]
   }
+  // A faint dust layer makes the shell read as a sphere of light instead of a
+  // few hundred dots: same geometry, much smaller and dimmer, never clickable.
+  const dustCount = Math.min(1600, Math.max(500, limit))
+  const dustPositions = spherePositions(dustCount)
+  const dustRandom = new Float32Array(dustCount)
+  const dustKinds = new Float32Array(dustCount)
+  for (let index = 0; index < dustCount; index += 1) {
+    const spread = 1 + ((index * 71) % 101) / 101 * 0.16
+    dustPositions[index * 3] *= spread
+    dustPositions[index * 3 + 1] *= spread
+    dustPositions[index * 3 + 2] *= spread
+    dustRandom[index] = ((index * 41) % 83) / 83
+  }
+
   const ranked = [...nodes.slice(0, limit)].sort(
     (left, right) => (degrees.get(right.id) || 0) - (degrees.get(left.id) || 0) || left.id.localeCompare(right.id),
   )
@@ -92,6 +106,10 @@ function heroData(nodes, edges) {
     positions,
     random,
     kinds,
+    dustPositions,
+    dustRandom,
+    dustKinds,
+    dustCount,
     edgePositions,
     ids: nodes.slice(0, limit).map((node) => node.id),
     hubs,
@@ -106,4 +124,37 @@ function projectHero(point, matrix, zoom, aspect) {
   const z = point[0] * matrix[2] + point[1] * matrix[5] + point[2] * matrix[8]
   const depth = 1 + z * 0.35
   return { x: (x / depth / aspect) * zoom * HERO_FIT, y: (y / depth) * zoom * HERO_FIT, z, depth }
+}
+
+/** Index of the selected node inside the hero payload, or -1. */
+function heroSelectedIndex(data, selectedId) {
+  if (selectedId === undefined || selectedId === null || selectedId === '') return -1
+  return data.ids.indexOf(selectedId)
+}
+
+/**
+ * Clip-space line from the sphere's core to the selected node.
+ *
+ * The core is the origin of the point cloud, so the leader starts at (0,0) and
+ * ends on the projected node — the same projection the shader uses, which is
+ * what keeps the line attached while the sphere turns.
+ */
+function heroLeader(data, selectedId, matrix, zoom, aspect) {
+  const index = heroSelectedIndex(data, selectedId)
+  if (index < 0) return null
+  const point = projectHero(
+    [data.positions[index * 3], data.positions[index * 3 + 1], data.positions[index * 3 + 2]],
+    matrix,
+    zoom,
+    aspect,
+  )
+  return { index, from: [0, 0], to: [point.x, point.y], depth: point.depth }
+}
+
+/** Per-point selection mask (1 on the selected node), for the bold marker. */
+function heroSelectionMask(data, selectedId) {
+  const mask = new Float32Array(data.count)
+  const index = heroSelectedIndex(data, selectedId)
+  if (index >= 0) mask[index] = 1
+  return mask
 }

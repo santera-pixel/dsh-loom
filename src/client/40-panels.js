@@ -1,6 +1,6 @@
 // Loom client — the instruments. Every card on the board is one of these.
 
-function Panel({ title, count: total, accent, actions, children, tight, flush, className }) {
+function Panel({ title, count: total, hint, accent, actions, children, tight, flush, className }) {
   return h(
     'div',
     { className: cx('loom-panel', className), style: accent ? { '--accent': accent } : undefined },
@@ -8,18 +8,20 @@ function Panel({ title, count: total, accent, actions, children, tight, flush, c
       'div',
       { className: 'loom-panel-head' },
       h('i', { className: 'loom-sq', style: accent ? { '--accent': accent } : undefined }),
-      h('b', null, title),
-      total !== undefined && total !== null ? h('span', { className: 'loom-count' }, count(total)) : null,
+      h('b', { title: hint }, title),
+      total !== undefined && total !== null
+        ? h('span', { className: 'loom-count', title: hint, 'aria-label': hint ? `${count(total)} — ${hint}` : undefined }, count(total))
+        : null,
       actions || null,
     ),
     h('div', { className: cx('loom-panel-body', tight && 'tight', flush && 'flush') }, children),
   )
 }
 
-function Kpi({ label, value, note, tone }) {
+function Kpi({ label, value, note, tone, hint }) {
   return h(
     'div',
-    { className: cx('loom-kpi', tone && `is-${tone}`) },
+    { className: cx('loom-kpi', tone && `is-${tone}`), title: hint },
     h('b', null, value),
     h('span', null, label),
     note ? h('em', null, note) : null,
@@ -214,6 +216,7 @@ function TerminalPanel({ projectId, onInspect, selected }) {
     Panel,
     {
       title: 'Terminal',
+      hint: 'Search the graph from the board. Enter runs the query; click a row to read its source.',
       accent: 'var(--cyan)',
       count: rows.length > 0 ? rows.length : undefined,
       flush: true,

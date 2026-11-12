@@ -182,6 +182,12 @@ const mountScript = `// Render the real board against the captured payloads, the
       if (index !== undefined) index.click()
       await wait(500)
     }
+    if (scene === 'select') {
+      // Select a hub so the shot shows the bold marker and the leader line.
+      const chip = document.querySelector('.loom-chip')
+      if (chip !== null) chip.click()
+      await wait(800)
+    }
     if (scene === 'dossier') {
       // Open the drawer and trace one real symbol through the graph.
       const open = byText('button', 'Dossier') ?? containing('button', 'Dossier')

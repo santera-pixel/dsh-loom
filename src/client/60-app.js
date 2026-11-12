@@ -20,10 +20,10 @@ function TopBar({ state, store, onDossier }) {
     h(
       'div',
       { className: 'loom-kpis' },
-      h(Kpi, { label: 'nodes', value: count(project ? project.nodes : 0), note: project ? project.name : 'no project', tone: 'hot' }),
-      h(Kpi, { label: 'edges', value: count(project ? project.edges : 0), note: stats ? `${count(stats.symbols)} symbols` : '—', tone: 'cool' }),
-      h(Kpi, { label: 'files', value: count(project ? project.files : 0), note: project ? ago(project.lastIndexedAt) : 'never' }),
-      h(Kpi, { label: 'projects', value: count(projects.length), note: state.status ? state.status.version : '' }),
+      h(Kpi, { label: 'nodes', value: count(project ? project.nodes : 0), note: project ? project.name : 'no project', tone: 'hot', hint: 'Every file, symbol, package and route Loom stored for this project.' }),
+      h(Kpi, { label: 'edges', value: count(project ? project.edges : 0), note: stats ? `${count(stats.symbols)} symbols` : '—', tone: 'cool', hint: 'One link per import, call, inheritance or containment relationship.' }),
+      h(Kpi, { label: 'files', value: count(project ? project.files : 0), note: project ? ago(project.lastIndexedAt) : 'never', hint: 'Files read by the last index run, and when that run finished.' }),
+      h(Kpi, { label: 'projects', value: count(projects.length), note: state.status ? state.status.version : '', hint: 'Repositories in this store, and the running plugin version.' }),
     ),
     h(
       'div',
@@ -35,10 +35,12 @@ function TopBar({ state, store, onDossier }) {
   )
 }
 
-function NodePeek({ projectId, nodeId, onClose }) {
+function NodePeek({ projectId, nodeId, node: known, onClose }) {
   const loaded = useAsync(() => (projectId === '' || nodeId === '' ? Promise.resolve(null) : fetchSnippet(projectId, nodeId, 8)), [projectId, nodeId])
   const payload = loaded.data
-  const node = payload && payload.node ? payload.node : null
+  // The name and kind are already in the graph slice, so the peek is useful the
+  // instant it opens; only the source body waits on the snippet route.
+  const node = payload && payload.node ? payload.node : known ?? null
   return h(
     'div',
     { className: 'loom-peek' },
@@ -86,7 +88,7 @@ function Shell({ state, store }) {
         'div',
         { className: 'loom-hero' },
         h(HeroSphere, { nodes, edges, selected: selectedNode, onSelect: inspect }),
-        selectedNode !== '' ? h(NodePeek, { projectId, nodeId: selectedNode, onClose: () => setSelectedNode('') }) : null,
+        selectedNode !== '' ? h(NodePeek, { projectId, nodeId: selectedNode, node: focusNode, onClose: () => setSelectedNode('') }) : null,
       ),
       h(SideColumn, { state }),
       h(CardsRow, { state, store, onInspect: (row) => inspect(row.id), selected: selectedNode }),

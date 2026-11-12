@@ -169,6 +169,21 @@ textarea.loom-input{height:auto;padding:7px 8px;resize:vertical;line-height:1.5}
 .loom-hero-legend span{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:9px;
   letter-spacing:.1em;color:var(--ink-3);text-transform:uppercase}
 .loom-hero-legend i{width:4px;height:4px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.loom-hero-selected{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--ink-2);text-transform:uppercase}
+.loom-hero-selected b{color:#fff;text-transform:none;font-size:11px;letter-spacing:0}
+.loom-hero-hint{font-family:var(--mono);font-size:9px;color:var(--ink-3);letter-spacing:.08em}
+.loom-hero-hint.is-end{margin-left:auto}
+.loom-chip.is-selected{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.55);color:#fff;font-weight:600}
+.loom-chip.is-selected em{color:#fff !important}
+.loom-health{display:flex;flex-direction:column;gap:5px}
+.loom-health-row{display:flex;align-items:center;gap:7px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.04);cursor:help}
+.loom-health-row:last-of-type{border-bottom:0}
+.loom-health-label{font-family:var(--mono);font-size:10px;color:var(--ink-2);letter-spacing:.02em}
+.loom-health-detail summary{cursor:pointer;font-family:var(--mono);font-size:9px;color:var(--ink-3);letter-spacing:.08em;text-transform:uppercase;padding:2px 0}
+.loom-health-detail ul{margin:2px 0 4px;padding-left:14px;max-height:86px;overflow:auto}
+.loom-health-detail li{font-family:var(--mono);font-size:9px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.loom-hint-line{font-family:var(--mono);font-size:9px;color:var(--ink-3);line-height:1.5}
+.loom-count[title]{cursor:help}
 .loom-hero-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--ink-3);font-family:var(--mono);font-size:10px}
 .loom-hero-fallback canvas{position:absolute;inset:0}
 

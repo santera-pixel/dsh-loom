@@ -12,7 +12,7 @@ const checker = createChecker()
 const { check } = checker
 
 const glSource = await readFile(new URL('../src/client/20-gl.js', import.meta.url), 'utf8')
-const gl = new Function(`${glSource}\nreturn { spherePositions, rotationMatrix, heroData, projectHero, HERO_FIT, HERO_MAX_POINTS, HERO_MAX_EDGES }`)()
+const gl = new Function(`${glSource}\nreturn { spherePositions, rotationMatrix, heroData, projectHero, heroSelectedIndex, heroLeader, heroSelectionMask, HERO_FIT, HERO_MAX_POINTS, HERO_MAX_EDGES }`)()
 
 const tokenSource = await readFile(new URL('../src/client/05-tokens.js', import.meta.url), 'utf8')
 const LOOM_CSS = new Function(`${tokenSource}\nreturn LOOM_CSS`)()
@@ -106,6 +106,25 @@ const LOOM_CSS = new Function(`${tokenSource}\nreturn LOOM_CSS`)()
   const many = []
   for (let index = 0; index < gl.HERO_MAX_POINTS + 500; index += 1) many.push({ id: `m${index}`, name: `m${index}`, label: 'File' })
   check('payload respects the point cap', gl.heroData(many, []).count === gl.HERO_MAX_POINTS)
+}
+
+// --- selection: bold marker + leader to the node -------------------------
+{
+  const nodes = []
+  for (let index = 0; index < 12; index += 1) nodes.push({ id: `s${index}`, name: `s${index}`, label: 'Function' })
+  const data = gl.heroData(nodes, [])
+  const mask = gl.heroSelectionMask(data, 's7')
+  check('selection mask marks exactly the selected point', mask.length === data.count && mask[7] === 1 && mask.reduce((sum, value) => sum + value, 0) === 1)
+  check('no selection means an empty mask', gl.heroSelectionMask(data, '').every((value) => value === 0))
+  check('an unknown id selects nothing', gl.heroSelectedIndex(data, 'ghost') === -1)
+
+  const matrix = gl.rotationMatrix(0.4, 0.2)
+  const leader = gl.heroLeader(data, 's7', matrix, 1, 1.6)
+  const point = gl.projectHero([data.positions[7 * 3], data.positions[7 * 3 + 1], data.positions[7 * 3 + 2]], matrix, 1, 1.6)
+  check('leader starts at the core', leader !== null && leader.from[0] === 0 && leader.from[1] === 0)
+  check('leader ends on the projected node', leader !== null && Math.abs(leader.to[0] - point.x) < 1e-9 && Math.abs(leader.to[1] - point.y) < 1e-9)
+  check('leader follows the rotation', Math.abs(gl.heroLeader(data, 's7', gl.rotationMatrix(1.9, 0.2), 1, 1.6).to[0] - point.x) > 1e-3)
+  check('no selection means no leader', gl.heroLeader(data, '', matrix, 1, 1.6) === null)
 }
 
 // --- stylesheet promises -------------------------------------------------

@@ -49,6 +49,7 @@ function ProjectRail({ state, store }) {
       Panel,
       {
         title: 'Projects',
+        hint: 'Repositories in this store. Click one to open it; the dot turns red when its last run failed.',
         accent: 'var(--cyan)',
         count: projects.length,
         tight: true,
@@ -86,6 +87,7 @@ function ProjectRail({ state, store }) {
       Panel,
       {
         title: 'Add project',
+        hint: 'Paste a folder path. Inspect reads the folder without indexing it; Index reads it and stores the graph.',
         accent: 'var(--magenta)',
         tight: true,
         children: h(
@@ -109,6 +111,7 @@ function ProjectRail({ state, store }) {
           Panel,
           {
             title: 'Index run',
+            hint: 'Progress and outcome of the run that is in flight, or of the last one.',
             accent: 'var(--lime)',
             actions:
               project.status === 'indexing'
@@ -166,6 +169,7 @@ function SideColumn({ state }) {
       Panel,
       {
         title: 'Totals',
+        hint: 'What the stored graph holds, plus the files that contribute the most nodes.',
         accent: 'var(--magenta)',
         tight: true,
         children:
@@ -203,6 +207,7 @@ function SideColumn({ state }) {
       Panel,
       {
         title: 'Languages',
+        hint: 'Files per language, as the indexer classified them.',
         accent: 'var(--green)',
         count: languages.length,
         tight: true,
@@ -229,24 +234,87 @@ function SideColumn({ state }) {
               ),
       },
     ),
-    warnings.length + skipped.length + broken.length > 0
+    project !== null
       ? h(
           Panel,
           {
             title: 'Health',
+            hint: 'Every signal the last index run produced: warnings, paths the walker skipped, and files whose extractor failed. Hover a row to see what it counts.',
             accent: 'var(--amber)',
             count: warnings.length + skipped.length + broken.length,
             tight: true,
-            children: h(
-              'div',
-              { className: 'loom-col', style: { gap: '4px' } },
-              warnings.slice(0, 3).map((warning, index) => h('div', { key: `w${index}`, className: 'loom-warn' }, warning)),
-              skipped.length > 0 ? h('div', { className: 'loom-row' }, h(Dot, { tone: 'warn' }), h('span', { className: 'loom-mono' }, `${count(skipped.length)} paths skipped`)) : null,
-              broken.length > 0 ? h('div', { className: 'loom-row' }, h(Dot, { tone: 'warn' }), h('span', { className: 'loom-mono' }, `${count(broken.length)} extractor errors`)) : null,
-            ),
+            children: h(HealthList, { warnings, skipped, broken }),
           },
         )
       : null,
+  )
+}
+
+/**
+ * The health list. A bare number next to "Health" is a score with no meaning,
+ * so each signal gets a plain-language label, a count and a hover explanation,
+ * and a clean run says so instead of rendering an empty panel.
+ */
+function HealthList({ warnings, skipped, broken }) {
+  const rows = []
+  if (warnings.length > 0) {
+    rows.push({
+      key: 'warnings',
+      label: 'Index warnings',
+      value: warnings.length,
+      why: 'The run finished but reported something: a cap was reached, an import did not resolve, or an extractor was only partially sure.',
+      detail: warnings,
+    })
+  }
+  if (skipped.length > 0) {
+    rows.push({
+      key: 'skipped',
+      label: 'Paths skipped',
+      value: skipped.length,
+      why: 'Entries the walker left out on purpose: symlinks, lockfiles, binary files, excluded folders, or files larger than the size cap.',
+      detail: skipped.slice(0, 4).map((entry) => (typeof entry === 'string' ? entry : `${entry.file} — ${entry.reason}`)),
+    })
+  }
+  if (broken.length > 0) {
+    rows.push({
+      key: 'errors',
+      label: 'Extractor errors',
+      value: broken.length,
+      why: 'Files whose language extractor threw. Each keeps its File node, but its symbols and calls are missing from the graph.',
+      detail: broken.slice(0, 4).map((entry) => (typeof entry === 'string' ? entry : entry.file || String(entry))),
+    })
+  }
+  if (rows.length === 0) {
+    return h(
+      'div',
+      { className: 'loom-col', style: { gap: '4px' } },
+      h('div', { className: 'loom-row', style: { gap: '6px' } }, h(Dot, { tone: 'good' }), h('span', { className: 'loom-mono', style: { fontSize: '10px', color: 'var(--green)' } }, 'clean run')),
+      h('span', { className: 'loom-hint-line' }, 'Every file the walker reached was read, and every extractor finished.'),
+    )
+  }
+  return h(
+    'div',
+    { className: 'loom-health' },
+    rows.map((row) =>
+      h(
+        'div',
+        { key: row.key, className: 'loom-health-row', title: row.why },
+        h(Dot, { tone: 'warn' }),
+        h('span', { className: 'loom-health-label' }, row.label),
+        h('span', { className: 'loom-spacer' }),
+        h('em', { className: 'loom-mono' }, count(row.value)),
+      ),
+    ),
+    rows.map((row) =>
+      row.detail.length > 0
+        ? h(
+            'details',
+            { key: `d-${row.key}`, className: 'loom-health-detail' },
+            h('summary', null, `show ${row.label.toLowerCase()}`),
+            h('ul', null, row.detail.map((line, index) => h('li', { key: index, title: line }, line))),
+          )
+        : null,
+    ),
   )
 }
 
@@ -267,6 +335,7 @@ function CardsRow({ state, store, onInspect, selected }) {
       Panel,
       {
         title: 'Memory',
+        hint: 'How much of the repository the last run actually read.',
         accent: 'var(--amber)',
         count: project ? project.files : undefined,
         tight: true,
@@ -277,6 +346,7 @@ function CardsRow({ state, store, onInspect, selected }) {
       Panel,
       {
         title: 'Graph',
+        hint: 'The slice the sphere is drawing: how many nodes it holds, and whether the node cap truncated it.',
         accent: 'var(--cyan)',
         count: data.count,
         tight: true,
@@ -299,6 +369,7 @@ function CardsRow({ state, store, onInspect, selected }) {
       Panel,
       {
         title: 'Label mix',
+        hint: 'Node kinds in the stored graph — functions, files, classes and so on.',
         accent: 'var(--violet)',
         count: byLabel.length,
         tight: true,
@@ -309,6 +380,7 @@ function CardsRow({ state, store, onInspect, selected }) {
       Panel,
       {
         title: 'Edge types',
+        hint: 'How nodes are linked: imports, calls, inheritance, containment.',
         accent: 'var(--green)',
         count: byType.length,
         tight: true,
@@ -335,6 +407,7 @@ function CardsRow({ state, store, onInspect, selected }) {
       Panel,
       {
         title: 'Architecture',
+        hint: 'Packages and HTTP routes detected in the graph.',
         accent: 'var(--magenta)',
         tight: true,
         children: h(ArchitectureCard, { projectId, onNavigate: store.selectProject, project, arch: detail && detail.schema }),

@@ -58,6 +58,10 @@ const STATS = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
 
+// One warning and one skipped path, so the health panel has real rows to explain.
+PROJECT.warnings = ['stopped at the file cap after 1,200 files; raise maxFiles to index the rest']
+PROJECT.skipped = [{ file: 'assets/logo.png', reason: 'binary' }]
+
 const ROUTES = [
   ['/status', () => ({ home: 'C:/tmp/loom', version: '9.9.9', recovery: null, settings: {}, projects: [PROJECT] })],
   ['/projects/inspect', () => ({ root: 'D:/work/demo', indexable: true, files: 12, bytes: 2048, languages: [{ language: 'javascript', files: 12 }], warnings: [], code: null, reason: '' })],
@@ -189,6 +193,20 @@ const renderer = container.querySelector('.loom-hero canvas').getAttribute('data
 check('the sphere reports its renderer', renderer === 'text' || renderer === 'canvas2d' || renderer === 'webgl2', `renderer=${renderer}`)
 check('hero aria label names the sphere', /Graph sphere: 4 nodes/.test(container.querySelector('.loom-hero canvas').getAttribute('aria-label') || ''))
 check('six instrument cards', container.querySelectorAll('.loom-cards .loom-panel').length === 6, `cards=${container.querySelectorAll('.loom-cards .loom-panel').length}`)
+
+  // Health used to be a bare number next to the title. Each signal now says what
+  // it is, and hovering any card count explains what the number counts.
+  const healthRows = [...container.querySelectorAll('.loom-health-row')]
+  check('health explains each signal in words', healthRows.length === 2 && text().includes('Index warnings') && text().includes('Paths skipped'), `rows=${healthRows.length}`)
+  check('health rows carry a hover explanation', healthRows.length > 0 && healthRows.every((row) => (row.getAttribute('title') || '').length > 40))
+  check('every card count explains what it counts', [...container.querySelectorAll('.loom-count')].every((span) => (span.getAttribute('title') || '').length > 8), [...container.querySelectorAll('.loom-count')].map((span) => span.getAttribute('title') || '(none)').join(' | '))
+
+  const hubChip = container.querySelector('.loom-chip')
+  if (hubChip) {
+    hubChip.click()
+    await flush(6)
+    check('selecting a hub names it in the hero', (container.textContent || '').includes('selected ·'))
+  }
 ;['Memory', 'Graph', 'Label mix', 'Edge types', 'Terminal'].forEach((name) => check(`card: ${name}`, text().includes(name)))
 check('label mix shows Function', container.querySelectorAll('.loom-rose-row').length >= 2)
 check('edge types show CALLS', text().includes('CALLS'))

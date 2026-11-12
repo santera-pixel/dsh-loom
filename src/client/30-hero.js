@@ -4,37 +4,48 @@ const HERO_VERTEX = `
 attribute vec3 aPos;
 attribute float aRand;
 attribute float aKind;
+attribute float aSel;
 uniform mat3 uRot;
 uniform float uTime;
 uniform float uSize;
 uniform float uZoom;
 uniform float uAspect;
 uniform float uFit;
+uniform float uBreath;
+uniform float uFade;
 varying float vGlow;
 varying float vKind;
+varying float vSel;
 void main() {
-  vec3 p = uRot * aPos;
+  vec3 p = uRot * aPos * uBreath;
   float depth = 1.0 + p.z * 0.35;
   gl_Position = vec4(vec2(p.x / depth / uAspect, p.y / depth) * uZoom * uFit, 0.0, 1.0);
-  float twinkle = 0.78 + 0.22 * sin(uTime * (0.9 + aRand * 2.2) + aRand * 31.4);
-  gl_PointSize = uSize * (0.62 + aRand * 1.25) * twinkle / depth;
+  float twinkle = 0.7 + 0.3 * sin(uTime * (0.9 + aRand * 2.2) + aRand * 31.4);
+  gl_PointSize = uSize * (0.62 + aRand * 1.25) * twinkle / depth * mix(1.0, 3.4, aSel);
   vGlow = twinkle;
   vKind = aKind;
+  vSel = aSel;
 }
 `
 
 const HERO_FRAGMENT = `
 precision mediump float;
+uniform float uFade;
 varying float vGlow;
 varying float vKind;
+varying float vSel;
 void main() {
   vec2 d = gl_PointCoord - 0.5;
   float r = length(d);
   if (r > 0.5) discard;
   float core = smoothstep(0.5, 0.0, r);
   vec3 ink = mix(vec3(0.94, 0.97, 1.00), vec3(1.0, 0.34, 0.68), clamp(vKind * 1.4, 0.0, 1.0));
+  // The selected node turns white-hot and keeps a solid core, so "bold" reads
+  // even where the shell is dense.
+  ink = mix(ink, vec3(1.0, 0.98, 1.0), vSel * 0.9);
   float alpha = core * (0.62 + vGlow * 0.38);
-  gl_FragColor = vec4(ink * (1.0 + core * 1.35), alpha);
+  alpha = mix(alpha, min(1.0, alpha + 0.4), vSel) * uFade;
+  gl_FragColor = vec4(ink * (1.0 + core * 1.35 + vSel * 0.6), alpha);
 }
 `
 
@@ -72,7 +83,7 @@ void main() {
   float d = length(vUv * vec2(uAspect, 1.0));
   float halo = smoothstep(0.88, 0.0, d);
   float core = smoothstep(0.17, 0.0, d);
-  float alpha = halo * halo * halo * 0.13 + core * 0.46;
+  float alpha = halo * halo * halo * 0.22 + core * 0.55;
   vec3 ink = mix(vec3(1.0, 0.88, 0.95), uColor, smoothstep(0.0, 0.17, d));
   gl_FragColor = vec4(ink * (0.85 + uPulse * 0.4), alpha * (0.85 + uPulse * 0.15));
 }
@@ -124,7 +135,7 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
   const wrapRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const glRef = React.useRef(null)
-  const [size, setSize] = React.useState({ width: 640, height: 400 })
+  const [size, setSize] = React.useState({ width: 0, height: 0 })
   const [renderer, setRenderer] = React.useState('pending')
   const data = React.useMemo(() => heroData(nodes || [], edges || []), [nodes, edges])
   const viewRef = React.useRef({ yaw: 0.6, pitch: 0.22, zoom: 1, dragging: false, lx: 0, ly: 0, userMoved: false })
@@ -135,22 +146,56 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
   const onSelectRef = React.useRef(onSelect)
   onSelectRef.current = onSelect
 
+  /**
+   * Size the backing store to the real box.
+   *
+   * The panel can mount before its grid row has a size, and the DSH shell can
+   * mount a plugin page inside a hidden container — in both cases the first
+   * measure is 0x0 and the hero used to keep a 640x400 store until the user
+   * resized the window. So: retry on animation frames until the box is real,
+   * and re-measure on window resize, on ResizeObserver and on visibility.
+   */
   React.useEffect(() => {
     const element = wrapRef.current
     if (!element || typeof element.getBoundingClientRect !== 'function') return undefined
+    let tries = 0
+    let raf = 0
     const measure = () => {
       const rect = element.getBoundingClientRect()
-      const width = Math.round(rect.width) || 640
-      const height = Math.round(rect.height) || 400
+      const width = Math.round(rect.width)
+      const height = Math.round(rect.height)
+      if (width < 8 || height < 8) {
+        // No box yet. Draw at a usable default rather than leaving the sphere
+        // pending, and keep asking for the real box for a couple of seconds:
+        // the shell can mount the page inside a hidden container.
+        setSize((previous) => (previous.width === 0 ? { width: 640, height: 400 } : previous))
+        if (tries < 120 && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          tries += 1
+          raf = window.requestAnimationFrame(measure)
+        }
+        return
+      }
+      tries = 0
       setSize((previous) => (previous.width === width && previous.height === height ? previous : { width, height }))
     }
     measure()
+    let observer = null
     if (typeof window !== 'undefined' && typeof window.ResizeObserver === 'function') {
-      const observer = new window.ResizeObserver(measure)
+      observer = new window.ResizeObserver(measure)
       observer.observe(element)
-      return () => observer.disconnect()
     }
-    return undefined
+    const onResize = () => measure()
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') measure()
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', onResize)
+    if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      if (raf !== 0) window.cancelAnimationFrame(raf)
+      if (observer !== null) observer.disconnect()
+      if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', onResize)
+      if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   React.useEffect(
@@ -170,6 +215,9 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
       setRenderer('text')
       return undefined
     }
+    // No box yet: drawing into a 1x1 store is what made the sphere look like it
+    // only appeared after a resize. Wait for the measurement instead.
+    if (size.width < 8 || size.height < 8) return undefined
     // A canvas keeps one context for its lifetime: creating it once here means a
     // resize re-renders into the same GL context instead of losing it, and the
     // context is only released when the component unmounts.
@@ -207,6 +255,7 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
   }, [size.width, size.height])
 
   const anchors = data.hubs.map((hub, index) => ({ hub, ...CHIP_ANCHORS[index % CHIP_ANCHORS.length], accent: CHIP_ACCENTS[index % CHIP_ACCENTS.length] }))
+  const selectedNode = (nodes || []).find((node) => node.id === selected) || null
   return h(
     'div',
     { className: 'loom-stage', ref: wrapRef },
@@ -278,9 +327,9 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
             {
               key: anchor.hub.id,
               type: 'button',
-              className: 'loom-chip',
+              className: cx('loom-chip', selectedNode !== null && selectedNode.id === anchor.hub.id && 'is-selected'),
               style: { left: `${anchor.x}%`, top: `${anchor.y}%`, '--accent': anchor.accent },
-              title: `${anchor.hub.name} · ${anchor.hub.degree} edges`,
+              title: `${anchor.hub.name} · ${anchor.hub.degree} edges — click to inspect`,
               onClick: () => onSelectRef.current && onSelectRef.current(anchor.hub.id),
             },
             h('i', null),
@@ -297,6 +346,9 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
         { className: 'loom-hero-title' },
         h('b', null, 'Memory sphere'),
         h('span', null, `${count(data.count)} nodes · ${count((edges || []).length)} edges · ${renderer}`),
+        selectedNode !== null
+          ? h('span', { className: 'loom-hero-selected' }, 'selected · ', h('b', null, selectedNode.name), ` · ${selectedNode.label}`)
+          : h('span', { className: 'loom-hero-hint' }, 'click any dot to inspect it'),
       ),
       h(
         'div',
@@ -304,6 +356,7 @@ function HeroSphere({ nodes, edges, selected, onSelect }) {
         [['Function', '#ff2d95'], ['File', '#22d3ee'], ['Class', '#a3e635'], ['other', '#94a3b8']].map(([label, colour]) =>
           h('span', { key: label, style: { color: colour } }, h('i', null), label),
         ),
+        h('span', { className: 'loom-hero-hint is-end' }, 'drag to orbit · scroll to zoom'),
       ),
     ),
   )
@@ -315,7 +368,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
   const glowProgram = linkProgram(gl, GLOW_VERTEX, GLOW_FRAGMENT)
   const leadProgram = linkProgram(gl, LEAD_VERTEX, LINE_FRAGMENT)
 
-  const pointBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer() }
+  const pointBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer(), sel: gl.createBuffer() }
+  const dustBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer() }
   const edgeBuffer = gl.createBuffer()
   const leaderBuffer = gl.createBuffer()
   const cornerBuffer = gl.createBuffer()
@@ -357,6 +411,14 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.bufferData(gl.ARRAY_BUFFER, data.random, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.kind)
     gl.bufferData(gl.ARRAY_BUFFER, data.kinds, gl.STATIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.sel)
+    gl.bufferData(gl.ARRAY_BUFFER, heroSelectionMask(data, selectedRef.current), gl.DYNAMIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.pos)
+    gl.bufferData(gl.ARRAY_BUFFER, data.dustPositions, gl.STATIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.rand)
+    gl.bufferData(gl.ARRAY_BUFFER, data.dustRandom, gl.STATIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.kind)
+    gl.bufferData(gl.ARRAY_BUFFER, data.dustKinds, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, data.edgePositions, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, leaderBuffer)
@@ -369,7 +431,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     for (const name of names) result[name] = gl.getUniformLocation(program, name)
     return result
   }
-  const pointUniforms = locate(pointProgram, ['uRot', 'uTime', 'uSize', 'uZoom', 'uAspect', 'uFit'])
+  const pointUniforms = locate(pointProgram, ['uRot', 'uTime', 'uSize', 'uZoom', 'uAspect', 'uFit', 'uBreath', 'uFade'])
   const lineUniforms = locate(lineProgram, ['uRot', 'uZoom', 'uColor', 'uAspect', 'uFit'])
   const glowUniforms = locate(glowProgram, ['uColor', 'uPulse', 'uAspect'])
   const leadUniforms = locate(leadProgram, ['uColor'])
@@ -380,6 +442,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
 
   let frame = 0
   let running = true
+  let lastSelection = Symbol('none')
   const started = typeof performance !== 'undefined' ? performance.now() : 0
   const aspect = Math.max(0.3, size.width / Math.max(1, size.height))
 
@@ -387,9 +450,10 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     if (!running) return
     const view = viewRef.current
     const now = reduced ? 0 : (performance.now() - started) / 1000
-    if (!reduced && view.dragging === false) view.yaw += 0.0016
+    if (!reduced && view.dragging === false) view.yaw += 0.0022
     const matrix = rotationMatrix(view.yaw, view.pitch)
     const pulse = 0.5 + 0.5 * Math.sin(now * 1.5)
+    const breath = 1 + Math.sin(now * 0.9) * 0.014
 
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.clear(gl.COLOR_BUFFER_BIT)
@@ -411,7 +475,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.uniform1f(lineUniforms.uZoom, view.zoom)
     gl.uniform1f(lineUniforms.uAspect, aspect)
     gl.uniform1f(lineUniforms.uFit, HERO_FIT)
-    gl.uniform4f(lineUniforms.uColor, 0.30, 0.62, 0.80, 0.10)
+    gl.uniform4f(lineUniforms.uColor, 0.34, 0.68, 0.86, 0.16)
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuffer)
     const linePos = gl.getAttribLocation(lineProgram, 'aPos')
     gl.enableVertexAttribArray(linePos)
@@ -423,7 +487,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     ringBuffers.forEach((buffer, index) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
       gl.vertexAttribPointer(linePos, 3, gl.FLOAT, false, 0, 0)
-      gl.uniform4f(lineUniforms.uColor, index === 0 ? 0.55 : 0.95, index === 0 ? 0.85 : 0.45, index === 0 ? 1.0 : 0.75, index === 0 ? 0.5 : 0.38)
+      gl.uniform4f(lineUniforms.uColor, index === 0 ? 0.55 : 0.95, index === 0 ? 0.85 : 0.45, index === 0 ? 1.0 : 0.75, index === 0 ? 0.8 : 0.6)
       gl.drawArrays(gl.LINE_LOOP, 0, 128)
     })
 
@@ -431,10 +495,12 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.useProgram(pointProgram)
     gl.uniformMatrix3fv(pointUniforms.uRot, false, matrix)
     gl.uniform1f(pointUniforms.uTime, now)
-    gl.uniform1f(pointUniforms.uSize, 6.2 * dpr)
+    gl.uniform1f(pointUniforms.uSize, 7.4 * dpr)
+    gl.uniform1f(pointUniforms.uFade, 1)
     gl.uniform1f(pointUniforms.uZoom, view.zoom)
     gl.uniform1f(pointUniforms.uAspect, aspect)
     gl.uniform1f(pointUniforms.uFit, HERO_FIT)
+    gl.uniform1f(pointUniforms.uBreath, breath)
     const posAttr = gl.getAttribLocation(pointProgram, 'aPos')
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.pos)
     gl.enableVertexAttribArray(posAttr)
@@ -447,7 +513,48 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.kind)
     gl.enableVertexAttribArray(kindAttr)
     gl.vertexAttribPointer(kindAttr, 1, gl.FLOAT, false, 0, 0)
+    // The bold marker is a per-point mask, re-uploaded only when the selection
+    // changes, so orbiting stays a uniform update.
+    if (lastSelection !== selectedRef.current) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.sel)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, heroSelectionMask(data, selectedRef.current))
+      lastSelection = selectedRef.current
+    }
+    const selAttr = gl.getAttribLocation(pointProgram, 'aSel')
+    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.sel)
+    gl.enableVertexAttribArray(selAttr)
+    gl.vertexAttribPointer(selAttr, 1, gl.FLOAT, false, 0, 0)
     gl.drawArrays(gl.POINTS, 0, data.count)
+
+    // Dust: the same shell, smaller and dimmer, so the sphere has body.
+    if (data.dustCount > 0) {
+      gl.uniform1f(pointUniforms.uSize, 2.6 * dpr)
+      gl.uniform1f(pointUniforms.uFade, 0.42)
+      gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.pos)
+      gl.vertexAttribPointer(posAttr, 3, gl.FLOAT, false, 0, 0)
+      gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.rand)
+      gl.vertexAttribPointer(randAttr, 1, gl.FLOAT, false, 0, 0)
+      gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.kind)
+      gl.vertexAttribPointer(kindAttr, 1, gl.FLOAT, false, 0, 0)
+      gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.kind)
+      gl.vertexAttribPointer(selAttr, 1, gl.FLOAT, false, 0, 0)
+      gl.drawArrays(gl.POINTS, 0, data.dustCount)
+      gl.uniform1f(pointUniforms.uFade, 1)
+    }
+
+    // Selection leader: core -> selected node, drawn bright and last among the
+    // thin lines so it reads over the lattice and the orbit rings.
+    const selectedLeader = heroLeader(data, selectedRef.current, matrix, view.zoom, aspect)
+    if (selectedLeader !== null) {
+      gl.useProgram(leadProgram)
+      gl.uniform4f(leadUniforms.uColor, 1.0, 0.62, 0.9, 0.9)
+      gl.bindBuffer(gl.ARRAY_BUFFER, leaderBuffer)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([selectedLeader.from[0], selectedLeader.from[1], selectedLeader.to[0], selectedLeader.to[1]]))
+      const selectedPos = gl.getAttribLocation(leadProgram, 'aPos')
+      gl.enableVertexAttribArray(selectedPos)
+      gl.vertexAttribPointer(selectedPos, 2, gl.FLOAT, false, 0, 0)
+      gl.drawArrays(gl.LINES, 0, 2)
+    }
 
     // Leaders from the four hub chips to their node on the sphere.
     gl.useProgram(leadProgram)
@@ -495,6 +602,10 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, re
     running = false
     cancelAnimationFrame(frame)
     if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisibility)
+    // A resize re-runs this function; without deleting, every window resize
+    // would leave another four programs and six buffers on the GPU.
+    for (const program of [pointProgram, lineProgram, glowProgram, leadProgram]) gl.deleteProgram(program)
+    for (const buffer of [pointBuffers.pos, pointBuffers.rand, pointBuffers.kind, pointBuffers.sel, dustBuffers.pos, dustBuffers.rand, dustBuffers.kind, edgeBuffer, leaderBuffer, cornerBuffer, ...ringBuffers]) gl.deleteBuffer(buffer)
   }
 }
 
@@ -504,8 +615,10 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
   const draw = () => {
     if (!running) return
     const view = viewRef.current
-    if (!reduced && view.dragging === false) view.yaw += 0.0016
+    const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0
+    if (!reduced && view.dragging === false) view.yaw += 0.0022
     const matrix = rotationMatrix(view.yaw, view.pitch)
+    const breath = 1 + Math.sin(now * 0.9) * 0.014
     const aspect = Math.max(0.3, size.width / Math.max(1, size.height))
     context.setTransform(dpr, 0, 0, dpr, 0, 0)
     context.clearRect(0, 0, size.width, size.height)
@@ -519,18 +632,36 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
     context.fillStyle = glow
     context.fillRect(0, 0, size.width, size.height)
     const data = dataRef.current
+    const selected = heroSelectedIndex(data, selectedRef.current)
+    if (selected >= 0) {
+      const point = projectHero(
+        [data.positions[selected * 3] * breath, data.positions[selected * 3 + 1] * breath, data.positions[selected * 3 + 2] * breath],
+        matrix,
+        view.zoom,
+        aspect,
+      )
+      context.globalAlpha = 0.85
+      context.strokeStyle = '#ffd7ea'
+      context.lineWidth = 1
+      context.beginPath()
+      context.moveTo(cx, cy)
+      context.lineTo(cx + point.x * radius, cy + point.y * radius)
+      context.stroke()
+    }
     for (let index = 0; index < data.count; index += 1) {
       const point = projectHero(
-        [data.positions[index * 3], data.positions[index * 3 + 1], data.positions[index * 3 + 2]],
+        [data.positions[index * 3] * breath, data.positions[index * 3 + 1] * breath, data.positions[index * 3 + 2] * breath],
         matrix,
         view.zoom,
         aspect,
       )
       const x = cx + point.x * radius
       const y = cy + point.y * radius
-      const sizePx = (0.9 + data.random[index] * 1.5) / point.depth
-      context.globalAlpha = Math.max(0.25, 0.85 / point.depth)
-      context.fillStyle = data.kinds[index] > 0.45 ? '#ff2d95' : '#dbe4f0'
+      const isSelected = index === selected
+      const twinkle = reduced ? 1 : 0.7 + 0.3 * Math.sin(now * (0.9 + data.random[index] * 2.2) + data.random[index] * 31.4)
+      const sizePx = ((0.9 + data.random[index] * 1.5) / point.depth) * twinkle * (isSelected ? 3.4 : 1)
+      context.globalAlpha = isSelected ? 1 : Math.max(0.25, (0.85 / point.depth) * twinkle)
+      context.fillStyle = isSelected ? '#ffffff' : data.kinds[index] > 0.45 ? '#ff2d95' : '#dbe4f0'
       context.beginPath()
       context.arc(x, y, sizePx, 0, Math.PI * 2)
       context.fill()
