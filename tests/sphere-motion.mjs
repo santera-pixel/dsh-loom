@@ -103,8 +103,13 @@ try {
 
   // The pulse is written to the canvas dataset every frame, so it can be
   // measured from the live renderer rather than from the math module.
+  //
+  // The beat is 0.58 Hz (1.72 s per cycle). Sampling 2.5 s covers 1.48 cycles,
+  // which from a peak start contains exactly one trough -- so "it turns over"
+  // could never see two turns and failed on every run, on unmodified HEAD too.
+  // Four seconds covers 2.3 cycles from any phase.
   const pulses = []
-  for (let index = 0; index < 30; index += 1) {
+  for (let index = 0; index < 48; index += 1) {
     pulses.push(await evaluate(readCanvas))
     await sleep(85)
   }
@@ -112,16 +117,16 @@ try {
   const values = usable.map((entry) => entry.pulse)
   checker.check('the renderer reports a pulse every frame', usable.length >= 25 && values.every((value) => Number.isFinite(value)), `${usable.length} samples`)
   const pulseSwing = values.length > 0 ? Math.max(...values) - Math.min(...values) : 0
-  checker.check('the sphere pulses over 2.5 s', pulseSwing >= 0.02, `scale swing ${pulseSwing.toFixed(4)}`)
+  checker.check('the sphere pulses over 4 s', pulseSwing >= 0.02, `scale swing ${pulseSwing.toFixed(4)}`)
   const glowValues = usable.map((entry) => entry.glow)
   let turns = 0
   for (let index = 2; index < glowValues.length; index += 1) {
     if (Math.sign(glowValues[index] - glowValues[index - 1]) !== Math.sign(glowValues[index - 1] - glowValues[index - 2])) turns += 1
   }
   checker.check('the pulse turns over instead of ramping', turns >= 2, `${turns} direction changes in glow: ${glowValues.map((value) => value.toFixed(2)).join(' ')}`)
-  checker.check('the glow swings over 2.5 s', Math.max(...glowValues) - Math.min(...glowValues) >= 0.3, `glow swing ${(Math.max(...glowValues) - Math.min(...glowValues)).toFixed(3)}`)
+  checker.check('the glow swings over 4 s', Math.max(...glowValues) - Math.min(...glowValues) >= 0.3, `glow swing ${(Math.max(...glowValues) - Math.min(...glowValues)).toFixed(3)}`)
   checker.check('the resting mode is reported', usable.every((entry) => entry.mode === 'idle'), usable.map((entry) => entry.mode).slice(0, 3).join(','))
-  console.log(`sphere-motion: pulse swing ${pulseSwing.toFixed(4)} scale, ${turns} direction changes in 2.5 s`)
+  console.log(`sphere-motion: pulse swing ${pulseSwing.toFixed(4)} scale, ${turns} direction changes in 4 s`)
 
   // Pause via the real control, then confirm the camera stops.
   const clicked = await evaluate("(() => { const b = Array.from(document.querySelectorAll('.loom-hero-controls button')).find((el) => (el.textContent || '').trim() === 'spin on'); if (b === undefined) return false; b.click(); return true })()")

@@ -316,22 +316,34 @@ function lineIndexer(text) {
   }
 }
 
+/**
+ * Pair every `{` with its `}` in one pass.
+ *
+ * Scanning forward from each declaration is O(declarations x file): a generated
+ * file of 50k unterminated `class A{` lines never finds a closer, so every one
+ * of them walked to EOF. One stack pass answers every lookup in O(1), and an
+ * unterminated brace simply has no entry.
+ */
+function braceMatcher(body) {
+  const pairs = new Map()
+  const stack = []
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]
+    if (char === '{') stack.push(index)
+    else if (char === '}' && stack.length > 0) pairs.set(stack.pop(), index)
+  }
+  return pairs
+}
+
 /** Line of the matching closing brace, or the declaration line when unknown. */
-function braceEndLine(body, fromIndex, lineAt) {
+function braceEndLine(body, fromIndex, lineAt, pairs) {
   const open = body.indexOf('{', fromIndex)
   if (open === -1) return lineAt(fromIndex)
   const between = body.slice(fromIndex, open)
   if (between.includes(';') || between.length > 400) return lineAt(fromIndex)
-  let depth = 0
-  for (let index = open; index < body.length; index += 1) {
-    const char = body[index]
-    if (char === '{') depth += 1
-    else if (char === '}') {
-      depth -= 1
-      if (depth === 0) return lineAt(index)
-    }
-  }
-  return lineAt(fromIndex)
+  const close = pairs === undefined ? undefined : pairs.get(open)
+  if (close === undefined) return lineAt(fromIndex)
+  return lineAt(close)
 }
 
 /** Was this declaration preceded by `export` on the same statement? */
@@ -376,13 +388,16 @@ function extractJavaScript(text, file) {
     symbols.push(symbol)
   }
 
+  // One brace pass for the whole file; every declaration looks its end up here.
+  const bracePairs = braceMatcher(body)
+
   // --- classes, interfaces, enums, type aliases -----------------------------------
   for (const match of body.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)/g)) {
     pushSymbol({
       name: match[1],
       kind: 'Class',
       line: lineAt(match.index),
-      endLine: braceEndLine(body, match.index + match[0].length, lineAt),
+      endLine: braceEndLine(body, match.index + match[0].length, lineAt, bracePairs),
       scope: [],
       signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
@@ -394,7 +409,7 @@ function extractJavaScript(text, file) {
       name: match[1],
       kind,
       line: lineAt(match.index),
-      endLine: braceEndLine(body, match.index + match[0].length, lineAt),
+      endLine: braceEndLine(body, match.index + match[0].length, lineAt, bracePairs),
       scope: [],
       signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
@@ -418,7 +433,7 @@ function extractJavaScript(text, file) {
       name: match[1],
       kind: 'Function',
       line: lineAt(match.index),
-      endLine: braceEndLine(body, match.index + match[0].length, lineAt),
+      endLine: braceEndLine(body, match.index + match[0].length, lineAt, bracePairs),
       scope: [],
       signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
@@ -429,7 +444,7 @@ function extractJavaScript(text, file) {
       name: match[1],
       kind: 'Function',
       line: lineAt(match.index),
-      endLine: braceEndLine(body, match.index + match[0].length, lineAt),
+      endLine: braceEndLine(body, match.index + match[0].length, lineAt, bracePairs),
       scope: [],
       signature: signatureAt(source, match.index),
       exported: isExported(noComments, match.index),
@@ -464,7 +479,7 @@ function extractJavaScript(text, file) {
           name,
           kind: 'Method',
           line,
-          endLine: braceEndLine(body, lineOffset + trimmed.length, lineAt),
+          endLine: braceEndLine(body, lineOffset + trimmed.length, lineAt, bracePairs),
           scope: [range.name],
           signature: trimText(trimmed, 160),
           exported: false,

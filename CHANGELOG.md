@@ -56,6 +56,51 @@ graph at its centre.
 - The Trace panel in the drawer pre-filled `undefined` instead of the selected
   node's qualified name.
 
+## [1.5.1] - 2026-12-02
+
+Five extractors no longer degrade quadratically on pathological but ordinary
+input. A generated Python file, a minified Markdown one-liner, a 50k-instruction
+Dockerfile, an unterminated JavaScript class and a large Terraform module each
+took 19-65 seconds to extract; all five now finish in under 150 ms, and the
+whole reference repository indexes in 7.7 s.
+
+### Fixed
+
+- Python and Ruby block ends called `body.split('\n')` once per symbol, so a
+  generated file cost O(symbols x bytes). The caller's single split is now
+  passed in: a 1.1 MB Python file went from 28.7 s to 65 ms.
+- JavaScript `braceEndLine()` scanned to end-of-file for every class, and an
+  unterminated brace never exited early. A single `braceMatcher()` pass now
+  records every brace pair up front: a 450 KB file went from 4.9 s to 48 ms.
+- Markdown link extraction ran `matchAll()` on every `[`, rescanning to
+  end-of-line each time. The loop is now guarded by `line.includes('](')`,
+  which a match requires: a 200 KB minified line went from 3.0 s to 0.4 ms.
+- Dockerfile line numbers counted newlines from offset 0 per instruction, and
+  `infraEnsure()` scanned every existing symbol per insert. Both are indexed
+  now: a 350 KB Dockerfile went from 3.0 s to 24 ms.
+- Terraform block matching scanned to end-of-file per block and sliced the
+  remainder each time. Line lookup is a binary search over precomputed offsets:
+  a 1.45 MB module went from 22.9 s to 28 ms.
+- The comment maskers built their output with `output += char` per character,
+  which was the remaining superlinear term above 1 MB. They now copy runs with
+  `slice` and join once.
+
+### Added
+
+- `scripts/bench-extract.mjs` measures each worst-case shape at n, 2n and 4n in
+  a fresh process per size, because measuring all three in one process reports
+  the previous run's heap rather than the algorithm.
+- `tests/perf.mjs` gains a worst-case timing check per extractor: each shape
+  must extract in under 1 s and must not grow more than 3x when the input
+  doubles.
+
+### Changed
+
+- `tests/sphere-motion.mjs` samples 4 s of the pulse instead of 2.5 s. The beat
+  is 0.58 Hz (1.72 s per cycle), so 2.5 s covered 1.48 cycles and could contain
+  only one trough; the "turns over" check could never pass and had been failing
+  on every run.
+
 ## [1.0.1] - 2026-11-07
 
 Security release from an independent adversarial audit (11 probes, every finding reproduced).

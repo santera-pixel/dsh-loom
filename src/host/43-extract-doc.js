@@ -67,10 +67,15 @@ function extractMarkdown(text, file) {
         props: { level: heading[1].length, anchor: count === 1 ? anchorBase : `${anchorBase}-${count - 1}` },
       })
     }
-    for (const match of line.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
-      const target = match[1]
-      if (/^(?:[a-z]+:|\/\/|#)/i.test(target)) continue
-      imports.push({ specifier: target.split('#')[0], line: lineNumber, kind: 'link' })
+    // A link match requires the literal `](`, so a line without it cannot hold
+    // one. Without this guard every `[` on a minified 200 KB line started a
+    // scan to end-of-line looking for a `]` that never comes: O(n^2) per line.
+    if (line.includes('](')) {
+      for (const match of line.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+        const target = match[1]
+        if (/^(?:[a-z]+:|\/\/|#)/i.test(target)) continue
+        imports.push({ specifier: target.split('#')[0], line: lineNumber, kind: 'link' })
+      }
     }
     if (relations.length < 200) {
       for (const match of line.matchAll(/`([^`\n]+)`/g)) {

@@ -15,44 +15,54 @@ const GENERIC_NON_CALLS = new Set([
   'import', 'include', 'package', 'namespace', 'public', 'private', 'protected', 'internal', 'override',
 ])
 
-/** Mask `//` and `/* … *\/` comments while preserving byte offsets and newlines. */
+/**
+ * Mask `//` and `/* … *\/` comments while preserving byte offsets and newlines.
+ *
+ * Runs are copied with `slice` and joined once. Appending one character at a
+ * time built a rope that V8 had to flatten repeatedly: a 4 MB file spent 170 ms
+ * in the masker alone, and the cost grew faster than the input.
+ */
 function maskSlashComments(text) {
-  let output = ''
+  const parts = []
   let index = 0
+  let runStart = 0
   while (index < text.length) {
     const char = text[index]
     const next = text[index + 1]
     if (char === '/' && next === '/') {
+      parts.push(text.slice(runStart, index))
       const end = text.indexOf('\n', index)
       const stop = end === -1 ? text.length : end
-      output += ' '.repeat(stop - index)
+      parts.push(' '.repeat(stop - index))
       index = stop
+      runStart = stop
       continue
     }
     if (char === '/' && next === '*') {
+      parts.push(text.slice(runStart, index))
       const end = text.indexOf('*/', index + 2)
       const stop = end === -1 ? text.length : end + 2
-      output += text.slice(index, stop).replace(/[^\n]/g, ' ')
+      parts.push(text.slice(index, stop).replace(/[^\n]/g, ' '))
       index = stop
+      runStart = stop
       continue
     }
-    output += char
     index += 1
   }
-  return output
+  parts.push(text.slice(runStart))
+  return parts.join('')
 }
 
 /** Mask `#` line comments (python, ruby, shell); keeps offsets. */
 function maskHashComments(text) {
-  let output = ''
+  const parts = []
   let index = 0
+  let runStart = 0
   let inString = ''
   while (index < text.length) {
     const char = text[index]
     if (inString !== '') {
-      output += char
       if (char === '\\' && index + 1 < text.length) {
-        output += text[index + 1]
         index += 2
         continue
       }
@@ -62,21 +72,22 @@ function maskHashComments(text) {
     }
     if (char === '"' || char === "'") {
       inString = char
-      output += char
       index += 1
       continue
     }
     if (char === '#') {
+      parts.push(text.slice(runStart, index))
       const end = text.indexOf('\n', index)
       const stop = end === -1 ? text.length : end
-      output += ' '.repeat(stop - index)
+      parts.push(' '.repeat(stop - index))
       index = stop
+      runStart = stop
       continue
     }
-    output += char
     index += 1
   }
-  return output
+  parts.push(text.slice(runStart))
+  return parts.join('')
 }
 
 /** Index -> 1-based line number, using the masked body (same offsets as text). */
@@ -144,9 +155,14 @@ function braceFrom(match) {
   return match[0].endsWith('{') ? match.index + match[0].length - 1 : match.index
 }
 
-/** End line of an indentation block (python) starting at `fromIndex`. */
-function indentBlockEnd(body, fromIndex, lineAt) {
-  const lines = body.split('\n')
+/**
+ * End line of an indentation block (python) starting at `fromIndex`.
+ *
+ * `lines` is the caller's single split of the body. Splitting here instead made
+ * every symbol pay for a full copy of the file, which is O(symbols x bytes) and
+ * turned a generated 500 KB module into a minute of blocked main thread.
+ */
+function indentBlockEnd(body, fromIndex, lineAt, lines) {
   const startLine = lineAt(fromIndex)
   const lineText = lines[startLine - 1] ?? ''
   let baseIndent = 0
@@ -177,9 +193,8 @@ function indentBlockEnd(body, fromIndex, lineAt) {
   return last
 }
 
-/** End line of a ruby `def … end` block. */
-function keywordBlockEnd(body, fromIndex, lineAt) {
-  const lines = body.split('\n')
+/** End line of a ruby `def … end` block. `lines` is the caller's single split. */
+function keywordBlockEnd(body, fromIndex, lineAt, lines) {
   const startLine = lineAt(fromIndex)
   const lineText = lines[startLine - 1] ?? ''
   let baseIndent = 0
@@ -307,9 +322,9 @@ function extractWithProfile(text, file, language, profile) {
       if (name === undefined) continue
       const line = lineAt(match.index)
       const endLine = profile.block === 'indent'
-        ? indentBlockEnd(body, match.index, lineAt)
+        ? indentBlockEnd(body, match.index, lineAt, lines)
         : profile.block === 'keyword'
-          ? keywordBlockEnd(body, match.index, lineAt)
+          ? keywordBlockEnd(body, match.index, lineAt, lines)
           : braceBlockEnd(body, braceFrom(match), lineAt)
       pushGenericSymbol(symbols, seenSymbols, {
         name,
@@ -329,9 +344,9 @@ function extractWithProfile(text, file, language, profile) {
   const recordFunction = (name, line, braceIndex, rule) => {
     const owner = profile.methodsInTypes === false ? undefined : ownerAt(classRanges, line)
     const endLine = profile.block === 'indent'
-      ? indentBlockEnd(body, braceIndex, lineAt)
+      ? indentBlockEnd(body, braceIndex, lineAt, lines)
       : profile.block === 'keyword'
-        ? keywordBlockEnd(body, braceIndex, lineAt)
+        ? keywordBlockEnd(body, braceIndex, lineAt, lines)
         : braceBlockEnd(body, braceIndex, lineAt)
     pushGenericSymbol(symbols, seenSymbols, {
       name,

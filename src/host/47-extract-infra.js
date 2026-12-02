@@ -270,6 +270,33 @@ function infraLineOf(text, offset) {
   return line
 }
 
+/**
+ * Line lookup for one document.
+ *
+ * `infraLineOf` walks from offset 0 on every call, which is fine for a handful
+ * of nodes and quadratic for a generated Dockerfile with 50k instructions. The
+ * index is built once per document and answers in log(lines).
+ */
+function infraLineIndex(text) {
+  const starts = [0]
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === '\n') starts.push(index + 1)
+  }
+  const lineOf = (offset) => {
+    const target = Math.max(0, Math.min(Number(offset) || 0, text.length))
+    let low = 0
+    let high = starts.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (starts[middle] <= target) low = middle
+      else high = middle - 1
+    }
+    return low + 1
+  }
+  lineOf.starts = starts
+  return lineOf
+}
+
 /** Line of the first occurrence of `needle`. */
 function infraLineOfNeedle(text, needle) {
   const index = text.indexOf(needle)
@@ -291,8 +318,18 @@ function infraSeen(draft) {
 function infraEnsure(draft, name, kind, line, props) {
   const clean = String(name ?? '').trim()
   if (clean === '') return ''
-  if (draft.symbols.some((symbol) => symbol.name === clean && symbol.kind === kind)) return clean
-  draft.symbols.push({
+  // A linear scan per insert is O(symbols^2): a generated Dockerfile declares
+  // tens of thousands of nodes and the scan alone took seconds. The index is
+  // kept on the draft, next to the relation Set, so it travels with the draft.
+  let index = draft.__ensure
+  if (index === undefined) {
+    index = new Map()
+    Object.defineProperty(draft, '__ensure', { value: index, enumerable: false })
+    for (const symbol of draft.symbols) index.set(`${symbol.kind}\u0000${symbol.name}`, symbol)
+  }
+  const key = `${kind}\u0000${clean}`
+  if (index.has(key)) return clean
+  const symbol = {
     name: clean,
     kind,
     line: Number(line) || 0,
@@ -301,8 +338,23 @@ function infraEnsure(draft, name, kind, line, props) {
     signature: '',
     exported: false,
     props: { ...(props ?? {}) },
-  })
+  }
+  index.set(key, symbol)
+  draft.symbols.push(symbol)
   return clean
+}
+
+/** Does this draft already declare (name, kind)? O(1) after the first call. */
+function infraHas(draft, name, kind) {
+  const clean = String(name ?? '').trim()
+  if (clean === '') return false
+  if (draft.__ensure === undefined) {
+    // Build the index without inserting: reuse infraEnsure's bookkeeping.
+    const index = new Map()
+    Object.defineProperty(draft, '__ensure', { value: index, enumerable: false })
+    for (const symbol of draft.symbols) index.set(`${symbol.kind}\u0000${symbol.name}`, symbol)
+  }
+  return draft.__ensure.has(`${kind}\u0000${clean}`)
 }
 
 /** Add one relation, de-duplicated by (from, type, target). */
@@ -720,6 +772,7 @@ function infraMatchBrace(text, open) {
 /** Top-level HCL blocks with labels and body. */
 function terraformBlocks(text) {
   const blocks = []
+  const lineOf = infraLineIndex(text)
   const pattern = /^[ \t]*(resource|data|module|provider|variable|output|terraform|locals)\b([^\n{]*)\{/gm
   let match
   while ((match = pattern.exec(text)) !== null) {
@@ -729,7 +782,7 @@ function terraformBlocks(text) {
       kind: match[1],
       labels: [...match[2].matchAll(/"([^"]*)"/g)].map((entry) => entry[1]),
       body: text.slice(open + 1, end),
-      line: infraLineOf(text, match.index),
+      line: lineOf(match.index),
     })
     pattern.lastIndex = end + 1
   }
@@ -806,13 +859,13 @@ function extractMakefile(text, file) {
     const node = draft.symbols.find((symbol) => symbol.name === target.name)
     for (const prerequisite of node?.props?.dependencies ?? []) {
       if (prerequisite.includes('/') || /\.[a-z0-9]+$/i.test(prerequisite)) continue
-      if (draft.symbols.some((symbol) => symbol.name === `make/${prerequisite}` && symbol.kind === 'Process')) {
+      if (infraHas(draft, `make/${prerequisite}`, 'Process')) {
         infraRel(draft, target.name, 'DEPENDS_ON', `make/${prerequisite}`, node.line)
       }
     }
     for (const command of target.commands) {
       const recursive = /(?:\$\(MAKE\)|\bmake)\s+([A-Za-z0-9_.-]+)/.exec(command)
-      if (recursive !== null && draft.symbols.some((symbol) => symbol.name === `make/${recursive[1]}` && symbol.kind === 'Process')) {
+      if (recursive !== null && infraHas(draft, `make/${recursive[1]}`, 'Process')) {
         infraRel(draft, target.name, 'DEPENDS_ON', `make/${recursive[1]}`, node.line)
       }
     }
