@@ -82,6 +82,8 @@ function buildGraph(input) {
     languages: {},
     extractorErrors: [],
     extractorWarnings: [],
+    mentions: 0,
+    mentionsCapped: 0,
   }
 
   // --- project + folder skeleton -------------------------------------------------
@@ -145,6 +147,7 @@ function buildGraph(input) {
     if (fileNode === undefined) continue
     if (extract.error !== undefined) report.extractorErrors.push({ file: rel, error: extract.error })
     for (const warning of Array.isArray(extract.warnings) ? extract.warnings : []) report.extractorWarnings.push({ file: rel, warning })
+    if (extract.mentionsCapped === true) report.mentionsCapped += 1
     const localSymbols = []
     const scopeNodes = new Map()
     for (const symbol of extract.symbols) {
@@ -327,11 +330,17 @@ function buildGraph(input) {
       }
       let to = localSymbols.find((entry) => entry.symbol.name === target)?.node
       if (to === undefined) to = resolveSymbolByName(graph, target)
+      // A script that happens to contain the word "Files" is not referring to a
+      // markdown heading. The fallback pass only links to code declarations.
+      if (to !== undefined && extract.mentionFallback === true && to.label === 'Section') to = undefined
       if (to === undefined || to.id === from.id) {
-        report.unresolvedRelations.push({ file: rel, line, type, target })
+        // The generic fallback mentions every identifier it sees, so reporting
+        // each miss would bury the real unresolved relations under noise.
+        if (extract.mentionFallback !== true) report.unresolvedRelations.push({ file: rel, line, type, target })
         continue
       }
       graph.addEdge({ type, from: from.id, to: to.id, line })
+      if (type === 'MENTIONS') report.mentions += 1
     }
   }
 

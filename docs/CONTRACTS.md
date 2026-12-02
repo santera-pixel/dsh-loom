@@ -194,6 +194,9 @@ drops below the floor or if the three ink steps stop being distinct.
 - The visual contract lives in `tests/board.mjs` (sphere maths, palette,
   stylesheet promises, one stylesheet in the bundle) and the rendered states in
   `tests/gui.mjs` (jsdom: board, slate, sphere renderer, cards, drawer panels).
+  `tests/ingest-ui.mjs` drives the Traces panel the same way — paste, record,
+  read the answer — and asserts that every string it renders is a value in
+  `locale/en.json` with a translated counterpart in `locale/zh.json`.
 
 ## 9. Visual language
 
@@ -238,13 +241,24 @@ surface around it.
 ### The dossier
 
 One drawer (`70-dossier.js`), opened from the top bar or `Escape` to close,
-with five panels: Trace, Outline, Schema, ADR, Settings. The board never leaves
-the screen behind it — the drawer is a scrim + panel, not a route.
+with six panels: Trace, Outline, Schema, ADR, Settings, Traces. The board never
+leaves the screen behind it — the drawer is a scrim + panel, not a route.
 
 - Trace pre-fills the selected node's **qualified name** (a bare name resolves
   only when it is unique) and reads the fields at submit, so injected text works.
 - Every panel has its own empty state and its own error surface; a failing query
   never blanks the drawer.
+- Traces is the surface for `ingest_traces`: paste observed caller → callee
+  pairs, one per line, optionally `xN` for the observed count, and an optional
+  run label (blank means the host stamps `trace-<ms>`). The panel parses the
+  text, refuses an empty or unreadable paste in place without a request, posts
+  `{ run?, pairs }` to `POST /projects/:id/traces`, and reports what the host
+  actually recorded — `recorded N of M pair(s) under run “…”`, the unresolved
+  endpoints, and how many lines it could not read. It never claims a pair was
+  recorded that the host did not resolve.
+- Traces is the sixth tab, appended after Settings so the `1`–`5` shortcuts and
+  the panels they pin keep their positions; `6` opens it. `tests/ingest-ui.mjs`
+  drives the whole flow through the built bundle in jsdom.
 
 ### Motion
 

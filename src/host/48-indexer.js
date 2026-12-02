@@ -145,6 +145,9 @@ function buildRunWarnings(run) {
   if (unexplained > 0) warnings.push(`${unexplained} file(s) skipped by the walker (binary, hidden, ignored or too large)`)
   if (report.unresolvedImports > 0) warnings.push(`${report.unresolvedImports} import(s) did not resolve to a file`)
   if (report.extractorWarnings > 0) warnings.push(`${report.extractorWarnings} extractor warning(s): a construct was only partially parsed`)
+  if (report.mentionsCapped > 0) {
+    warnings.push(`${report.mentionsCapped} file(s) hit the ${MENTION_CAP}-mention cap; their remaining identifiers were not linked`)
+  }
   if (report.extractorErrors > 0) warnings.push(`${report.extractorErrors} extractor error(s); those files kept their File node only`)
   return warnings
 }
@@ -195,7 +198,7 @@ async function executeIndex(store, project, run) {
   const extracts = new Map()
   await mapPool(walked.files, EXTRACT_CONCURRENCY, async (entry) => {
     if (run.signal.cancelled === true) return
-    if (!hasExtractor(entry.language, entry.rel)) {
+    if (!hasExtractor(entry.language, entry.rel) && !hasMentionFallback(entry.language)) {
       run.filesDone += 1
       return
     }
@@ -260,6 +263,8 @@ async function executeIndex(store, project, run) {
     unresolvedCalls: report.unresolvedCalls.length,
     extractorErrors: report.extractorErrors.length,
     extractorWarnings: report.extractorWarnings.length,
+    mentions: report.mentions,
+    mentionsCapped: report.mentionsCapped,
   }
   // The run's warnings are persisted with the project, not just returned once:
   // a cap hit or a skipped folder has to stay visible after the toast is gone.

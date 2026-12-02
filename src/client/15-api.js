@@ -27,6 +27,13 @@ const runQuery = (projectId, cypher, limit) =>
 const fetchAdr = (projectId) => api(projectPath(projectId, '/adr'))
 const saveAdr = (projectId, sections, note) =>
   api(projectPath(projectId, '/adr'), { method: 'POST', body: { sections, note: note || '' } })
+// The run label is optional: the host stamps `trace-<ms>` when it is absent, so
+// an empty field must not be sent as an empty string.
+const ingestTraces = (projectId, run, pairs) => {
+  const body = { pairs }
+  if (typeof run === 'string' && run.trim() !== '') body.run = run.trim()
+  return api(projectPath(projectId, '/traces'), { method: 'POST', body })
+}
 const fetchCoverage = (projectId) => api(projectPath(projectId, '/coverage'))
 const fetchArchitecture = (projectId) => api(projectPath(projectId, '/architecture'))
 const fetchSettings = () => api('/settings')

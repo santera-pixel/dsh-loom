@@ -99,6 +99,26 @@ function bestOfFive(text, file, language) {
   return { ms: best, symbols }
 }
 
+/**
+ * Median of three independent ratio samples.
+ *
+ * One sample is not enough: measured on this machine, the Dockerfile ratio
+ * swings 1.97x-3.16x across eight consecutive single samples of identical code,
+ * because the small side runs for ~50 ms where a GC pause is a large fraction
+ * of it. The median of three samples stayed within 2.32x-2.72x over the same
+ * runs, so the 3.0x bound keeps its teeth without failing on noise.
+ */
+function growthRatio(small, large, file, language) {
+  const samples = []
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const atN = bestOfFive(small, file, language)
+    const at2N = bestOfFive(large, file, language)
+    if (atN.ms > 0) samples.push(at2N.ms / atN.ms)
+  }
+  samples.sort((left, right) => left - right)
+  return samples.length === 0 ? 0 : samples[Math.floor(samples.length / 2)]
+}
+
 for (const fixture of WORST_CASE) {
   const prefix = fixture.prefix ?? ''
   const small = prefix + fixture.unit.repeat(fixture.base * 2)
@@ -106,14 +126,14 @@ for (const fixture of WORST_CASE) {
   bestOfFive(small, fixture.file, fixture.language) // warm the code paths
   const atN = bestOfFive(small, fixture.file, fixture.language)
   const at2N = bestOfFive(large, fixture.file, fixture.language)
-  const growth = atN.ms > 0 ? at2N.ms / atN.ms : 0
+  const growth = growthRatio(small, large, fixture.file, fixture.language)
   const kib = (large.length / 1024).toFixed(0)
   checker.check(
     `${fixture.id}: ${kib} KiB worst case extracts in < ${WORST_BUDGET_MS} ms (took ${at2N.ms.toFixed(0)})`,
     at2N.ms < WORST_BUDGET_MS,
   )
   checker.check(
-    `${fixture.id}: doubling the input costs < ${GROWTH_LIMIT}x (${atN.ms.toFixed(1)} -> ${at2N.ms.toFixed(1)} ms, ${growth.toFixed(2)}x)`,
+    `${fixture.id}: doubling the input costs < ${GROWTH_LIMIT}x (${atN.ms.toFixed(1)} -> ${at2N.ms.toFixed(1)} ms, median of 3: ${growth.toFixed(2)}x)`,
     growth > 0 && growth < GROWTH_LIMIT,
   )
   checker.check(`${fixture.id}: worst case still yields symbols`, at2N.symbols > 0)

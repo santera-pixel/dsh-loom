@@ -6,7 +6,7 @@
 // confirm it stops. Skips (exit 0, loud message) when no browser is present.
 
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -40,6 +40,12 @@ const checker = createChecker()
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const port = 9345
 const profile = join(here, '.tmp-sphere-profile')
+// Start from a clean profile every run. The panel persists the sphere's spin
+// toggle in localStorage (loom.prefs.v1), so a previous run that died before
+// its cleanup left "spin off" behind and this suite then measured a paused
+// sphere. Clearing only in `finally` is not enough: the failure mode is exactly
+// the run that never reaches `finally`.
+rmSync(profile, { recursive: true, force: true })
 const child = spawn(chrome, [
   '--headless=new',
   `--remote-debugging-port=${port}`,

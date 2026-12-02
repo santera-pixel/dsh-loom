@@ -8,6 +8,9 @@ const DOSSIER_TABS = [
   { id: 'schema', label: 'Schema', icon: 'layers' },
   { id: 'adr', label: 'ADR', icon: 'book' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
+  // Appended, not inserted: the 1–5 shortcuts and the tests that pin them keep
+  // pointing at the same five panels, and Traces takes 6.
+  { id: 'traces', label: 'Traces', icon: 'graph' },
 ]
 
 const SCHEMA_QUERY = 'MATCH (n) RETURN n.label AS label, count(*) AS nodes ORDER BY nodes DESC LIMIT 12'
@@ -227,6 +230,116 @@ function SettingsPanel({ state, store }) {
   )
 }
 
+/**
+ * Parse pasted caller → callee pairs, one per line.
+ *
+ * Accepted shapes, because a trace log is pasted, not typed:
+ *   castAll -> helper
+ *   castAll → helper
+ *   castAll -> helper x12        (observed count)
+ *   castAll -> helper *12
+ * Blank lines and `#` comments are skipped. Anything without an arrow is
+ * reported back as a bad line rather than silently dropped.
+ */
+function parseTracePairs(text) {
+  const pairs = []
+  const bad = []
+  const lines = String(text || '').split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim()
+    if (line === '' || line.startsWith('#')) continue
+    const match = /^(.*?)\s*(?:->|→)\s*(.*?)(?:\s*[x*]\s*(\d+))?$/.exec(line)
+    if (match === null) {
+      bad.push(`${index + 1}: ${line}`)
+      continue
+    }
+    const from = match[1].trim()
+    const to = match[2].trim()
+    if (from === '' || to === '') {
+      bad.push(`${index + 1}: ${line}`)
+      continue
+    }
+    const pair = { from, to }
+    if (match[3] !== undefined) pair.count = Number(match[3])
+    pairs.push(pair)
+  }
+  return { pairs, bad }
+}
+
+/** Record observed caller → callee pairs as trace-tagged CALLS edges. */
+function TracesPanel({ projectId }) {
+  const pairsRef = React.useRef(null)
+  const runRef = React.useRef(null)
+  const [busy, setBusy] = React.useState(false)
+  const [result, setResult] = React.useState(null)
+  const [error, setError] = React.useState('')
+  const [bad, setBad] = React.useState([])
+
+  const submit = async () => {
+    const parsed = parseTracePairs(pairsRef.current !== null ? pairsRef.current.value : '')
+    setBad(parsed.bad)
+    if (parsed.pairs.length === 0) {
+      setError(parsed.bad.length > 0 ? 'No readable pair in that text.' : 'Paste at least one pair first.')
+      setResult(null)
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const payload = await ingestTraces(projectId, runRef.current !== null ? runRef.current.value : '', parsed.pairs)
+      setResult(payload)
+    } catch (failure) {
+      setResult(null)
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const unresolved = result && Array.isArray(result.unresolved) ? result.unresolved : []
+
+  return h(
+    'div',
+    { className: 'loom-col' },
+    h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, 'one pair per line: caller -> callee, optionally xN for the observed count'),
+    h('textarea', {
+      className: 'loom-input loom-cypher',
+      spellCheck: false,
+      placeholder: 'castAll -> helper\nparseConfig → readFile x3',
+      ref: pairsRef,
+      'aria-label': 'Observed call pairs',
+    }),
+    h(
+      'div',
+      { className: 'loom-row' },
+      h('input', { className: 'loom-input', placeholder: 'Run label (optional)', ref: runRef, 'aria-label': 'Run label' }),
+      h(Button, { kind: 'primary', icon: 'graph', onClick: submit, disabled: busy || projectId === '' }, busy ? 'recording…' : 'Record'),
+    ),
+    error !== '' ? h(ErrorNote, null, error) : null,
+    bad.length > 0 ? h('span', { className: 'loom-field-error' }, `skipped ${bad.length} unreadable line(s): ${bad.slice(0, 3).join(' · ')}`) : null,
+    result !== null
+      ? h(
+          'div',
+          { className: 'loom-col', style: { gap: '4px' } },
+          h(
+            'div',
+            { className: 'loom-row' },
+            h(Dot, { tone: result.recorded > 0 ? 'good' : 'warn' }),
+            h('span', { className: 'loom-mono', style: { fontSize: '10.5px' } }, `recorded ${count(result.recorded)} of ${count(result.pairs)} pair(s) under run “${result.run}”`),
+          ),
+          unresolved.length > 0
+            ? h(
+                'div',
+                { className: 'loom-col', style: { gap: '2px' } },
+                h('span', { className: 'loom-label' }, `unresolved ${unresolved.length}`),
+                unresolved.slice(0, 8).map((entry) => h('span', { key: entry, className: 'loom-mono loom-muted loom-trunc', style: { fontSize: '9.5px' } }, entry)),
+              )
+            : h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, 'every endpoint resolved'),
+        )
+      : null,
+  )
+}
+
 function Dossier({ state, store, open, onClose, focus, tab, onTab }) {
   const detail = state.detail
   const projectId = detail && detail.project ? detail.project.id : ''
@@ -310,6 +423,7 @@ function Dossier({ state, store, open, onClose, focus, tab, onTab }) {
         projectId !== '' && active.id === 'schema' ? h(SchemaPanel, { projectId }) : null,
         projectId !== '' && active.id === 'adr' ? h(AdrPanel, { projectId }) : null,
         active.id === 'settings' ? h(SettingsPanel, { state, store }) : null,
+        projectId !== '' && active.id === 'traces' ? h(TracesPanel, { projectId }) : null,
       ),
     ),
   )

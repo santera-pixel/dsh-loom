@@ -14,7 +14,8 @@
     "graph": "Graph",
     "schema": "Schema",
     "adr": "ADR",
-    "settings": "Settings"
+    "settings": "Settings",
+    "traces": "Traces"
   },
   "common": {
     "index": "Index",
@@ -103,6 +104,20 @@
     "empty": "No decisions recorded for this project",
     "sections": "Sections",
     "update": "Record a decision"
+  },
+  "traces": {
+    "title": "Observed calls",
+    "hint": "One pair per line: caller -> callee, optionally xN for the observed count",
+    "pairs": "Observed call pairs",
+    "run": "Run label (optional)",
+    "record": "Record",
+    "recording": "recording…",
+    "empty": "Paste at least one pair first.",
+    "unreadable": "No readable pair in that text.",
+    "skipped": "skipped {count} unreadable line(s)",
+    "recorded": "recorded {recorded} of {pairs} pair(s) under run “{run}”",
+    "unresolved": "unresolved {count}",
+    "resolved": "every endpoint resolved"
   },
   "settings": {
     "title": "Settings",

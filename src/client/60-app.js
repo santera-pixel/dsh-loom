@@ -10,7 +10,7 @@ const HERO_KINDS = [
 
 const SHORTCUTS = [
   ['d', 'open or close the dossier'],
-  ['1 – 5', 'switch dossier tab'],
+  ['1 – 6', 'switch dossier tab'],
   ['r', 're-read the store'],
   ['?', 'this list'],
   ['Esc', 'close the dossier or this list'],
@@ -235,7 +235,7 @@ function Shell({ state, store }) {
       } else if (key === '?') {
         setHelp((value) => !value)
         event.preventDefault()
-      } else if (dossier && /^[1-5]$/.test(key)) {
+      } else if (dossier && /^[1-6]$/.test(key)) {
         const entry = DOSSIER_TABS[Number(key) - 1]
         if (entry !== undefined) {
           setDossierTab(entry.id)

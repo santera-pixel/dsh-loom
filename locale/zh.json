@@ -14,7 +14,8 @@
     "graph": "图谱",
     "schema": "模式",
     "adr": "决策记录",
-    "settings": "设置"
+    "settings": "设置",
+    "traces": "调用记录"
   },
   "common": {
     "index": "索引",
@@ -103,6 +104,20 @@
     "empty": "该项目尚无决策记录",
     "sections": "章节",
     "update": "记录一条决策"
+  },
+  "traces": {
+    "title": "观测到的调用",
+    "hint": "每行一对：调用方 -> 被调用方，可用 xN 标注观测次数",
+    "pairs": "观测到的调用对",
+    "run": "运行标签（可选）",
+    "record": "记录",
+    "recording": "记录中…",
+    "empty": "请先粘贴至少一对调用。",
+    "unreadable": "这段文本里没有可读的调用对。",
+    "skipped": "跳过 {count} 行无法解析的内容",
+    "recorded": "在运行 “{run}” 下记录了 {recorded}/{pairs} 对调用",
+    "unresolved": "未解析 {count}",
+    "resolved": "所有端点均已解析"
   },
   "settings": {
     "title": "设置",

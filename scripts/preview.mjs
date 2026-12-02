@@ -77,6 +77,28 @@ PAYLOAD[`/dsh-loom/projects/${projectId}/trace`] = await get(
   `/dsh-loom/projects/${projectId}/trace?from=${encodeURIComponent(traceFrom)}&mode=calls&direction=in&depth=6`,
 )
 
+// The Traces panel posts real pairs and renders what the host recorded, so the
+// capture has to be a real ingest: take the first traced path and record its
+// hops, plus one endpoint the graph cannot resolve so the unresolved branch is
+// in the screenshot rather than only in the test.
+const tracedPath = (PAYLOAD[`/dsh-loom/projects/${projectId}/trace`].paths ?? [])[0]
+const tracedNodes = tracedPath?.nodes ?? []
+// Qualified names, not bare ones: a bare name resolves only when it is unique
+// in the repository, and the point of the shot is a real recorded pair.
+const tracePairs = []
+for (let step = 1; step < tracedNodes.length; step += 1) {
+  tracePairs.push({ from: tracedNodes[step - 1].qname, to: tracedNodes[step].qname, count: step })
+}
+if (tracePairs.length === 0) tracePairs.push({ from: traceFrom, to: traceFrom })
+tracePairs.push({ from: traceFrom, to: 'notARealSymbolInThisRepo' })
+PAYLOAD[`/dsh-loom/projects/${projectId}/traces`] = await post(`/dsh-loom/projects/${projectId}/traces`, {
+  run: 'preview-run',
+  pairs: tracePairs,
+})
+const tracePaste = tracePairs
+  .map((pair) => `${pair.from} -> ${pair.to}${pair.count !== undefined ? ` x${pair.count}` : ''}`)
+  .join('\n')
+
 const BOOT_SCRIPT = `// The client bundle self-registers here; preview-mount.js runs its factory.
 window.__LOOM_BOOT__ = { id: null, factory: null }
 window.__ModuleLoader__ = {
@@ -227,6 +249,28 @@ const mountScript = `// Render the real board against the captured payloads, the
       if (trace !== undefined) trace.click()
       await wait(900)
     }
+    if (scene === 'traces') {
+      // Open the drawer on the Traces tab, paste the captured pairs and record
+      // them, so the shot shows the host's own answer rather than a mock.
+      const open = byText('button', 'Dossier') ?? containing('button', 'Dossier')
+      if (open !== undefined) open.click()
+      await wait(500)
+      const tab = Array.from(document.querySelectorAll('.loom-drawer [role="tab"]')).find((element) => (element.textContent || '').trim() === 'Traces')
+      if (tab !== undefined) tab.click()
+      await wait(400)
+      const pairs = document.querySelector('textarea[aria-label="Observed call pairs"]')
+      if (pairs !== null && route.tracePaste) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+        setter.call(pairs, route.tracePaste)
+        pairs.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      const run = document.querySelector('input[aria-label="Run label"]')
+      if (run !== null) fill(run, 'preview-run')
+      await wait(200)
+      const record = Array.from(document.querySelectorAll('.loom-drawer button:not([role="tab"])')).find((element) => (element.textContent || '').trim() === 'Record')
+      if (record !== undefined) record.click()
+      await wait(900)
+    }
     await wait(600)
     // ?metrics=1 reports the boxes the panel actually got, so a responsive
     // claim can be checked instead of eyeballed.
@@ -255,7 +299,7 @@ const mountScript = `// Render the real board against the captured payloads, the
 mkdirSync(outDir, { recursive: true })
 writeFileSync(
   join(outDir, 'payload.js'),
-  `window.__LOOM_PAYLOAD__ = ${JSON.stringify({ projectId, root: repo, searchTerm, traceFrom, routes: PAYLOAD })}\n`,
+  `window.__LOOM_PAYLOAD__ = ${JSON.stringify({ projectId, root: repo, searchTerm, traceFrom, tracePaste, routes: PAYLOAD })}\n`,
   'utf8',
 )
 copyFileSync('lib/client.js', join(outDir, 'client.js'))

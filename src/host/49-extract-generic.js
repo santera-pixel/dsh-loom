@@ -397,6 +397,29 @@ function extractWithProfile(text, file, language, profile) {
   }
 
 
+  // A declaration form the profile's own rules do not cover still becomes a
+  // symbol, so the resolver attaches a DEFINES edge instead of dropping the name.
+  for (const rule of profile.fallback ?? []) {
+    for (const match of body.matchAll(rule.pattern)) {
+      const name = match[rule.group ?? 1]
+      if (name === undefined || name === '') continue
+      const line = lineAt(match.index)
+      if (declarationLines.has(line)) continue
+      const owner = profile.methodsInTypes === false ? undefined : ownerAt(classRanges, line)
+      pushGenericSymbol(symbols, seenSymbols, {
+        name,
+        kind: owner === undefined ? (rule.label ?? 'Type') : 'Field',
+        line,
+        endLine: line,
+        scope: owner === undefined ? [] : [owner.name],
+        signature: (lines[line - 1] ?? '').trim().slice(0, 200),
+        exported: true,
+        props: owner === undefined ? {} : { owner: owner.name },
+      })
+      declarationLines.add(line)
+    }
+  }
+
   const { imports } = collectImports(profile, text, body, lineAt)
   const calls = genericCalls(body, lineAt, declarationLines)
   const relations = []
@@ -439,6 +462,10 @@ const PYTHON_PROFILE = {
   relations: [
     { type: 'INHERITS', pattern: /\bclass\s+[A-Za-z_]\w*\s*\(([^)]*)\)/g, split: true },
     { type: 'DECORATES', pattern: /^[ \t]*@([A-Za-z_][\w.]*)/gm },
+  ],
+  fallback: [
+    { pattern: /^([A-Z][A-Z0-9_]{1,})\s*=/gm, label: 'Constant' },
+    { pattern: /\btype\s+([A-Za-z_]\w*)\s*=/g, label: 'Type' },
   ],
 }
 

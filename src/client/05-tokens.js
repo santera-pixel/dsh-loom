@@ -90,6 +90,11 @@ const LOOM_CSS = `
 .loom-prose{margin:0;font-size:11.5px;line-height:1.55;color:var(--ink-2)}
 .loom-row{display:flex;align-items:center;gap:8px;min-width:0}
 .loom-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+/* A form row wraps instead of squeezing: the drawer is 560px and the trace
+   form carries two inputs, a select and a button. */
+.loom-form{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.loom-form .loom-input{flex:1 1 140px;width:auto;min-width:0}
+.loom-form .loom-select{flex:0 0 auto}
 .loom-spacer{flex:1 1 auto}
 .loom-trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 
@@ -101,6 +106,7 @@ const LOOM_CSS = `
 .loom-btn:hover{border-color:rgba(255,255,255,.28);background:rgba(255,255,255,.06)}
 .loom-btn:active{transform:translateY(1px)}
 .loom-btn:disabled{opacity:.38;cursor:not-allowed}
+.loom-btn:focus-visible{outline:1px solid rgba(34,211,238,.8);outline-offset:1px}
 .loom-btn.is-primary{border-color:rgba(255,45,149,.55);background:rgba(255,45,149,.12);color:#ffd9ea;
   box-shadow:0 0 14px rgba(255,45,149,.18)}
 .loom-btn.is-primary:hover{background:rgba(255,45,149,.2)}
