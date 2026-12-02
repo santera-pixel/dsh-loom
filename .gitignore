@@ -8,3 +8,4 @@ dist/
 .DS_Store
 docs/media/shots-local/
 docs/preview/
+.tmp-sphere-profile/
