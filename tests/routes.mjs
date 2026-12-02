@@ -99,6 +99,26 @@ try {
   })
   checker.check('regex search works', regex.json.matches.length >= 1)
 
+  // Paging over the route: the same window contract the tool exposes.
+  const codePageOne = await callRoute(route.handler, {
+    method: 'GET',
+    url: `/dsh-loom/projects/${projectId}/code?pattern=charge&limit=1`,
+  })
+  checker.equal('code page one returns the limit', codePageOne.json.matches.length, 1)
+  checker.check('code page one reports more', codePageOne.json.truncated === true && codePageOne.json.nextOffset === 1, `truncated=${codePageOne.json.truncated} next=${codePageOne.json.nextOffset}`)
+  const codePageTwo = await callRoute(route.handler, {
+    method: 'GET',
+    url: `/dsh-loom/projects/${projectId}/code?pattern=charge&limit=1&offset=${codePageOne.json.nextOffset}`,
+  })
+  checker.equal('code page two returns the limit', codePageTwo.json.matches.length, 1)
+  checker.equal('code page two echoes its offset', codePageTwo.json.offset, 1)
+  checker.check('code pages do not overlap', codePageTwo.json.matches[0].line !== codePageOne.json.matches[0].line || codePageTwo.json.matches[0].file !== codePageOne.json.matches[0].file, `${codePageOne.json.matches[0].file}:${codePageOne.json.matches[0].line} vs ${codePageTwo.json.matches[0].file}:${codePageTwo.json.matches[0].line}`)
+  const codeAll = await callRoute(route.handler, {
+    method: 'GET',
+    url: `/dsh-loom/projects/${projectId}/code?pattern=charge&limit=500`,
+  })
+  checker.check('code route reports the last page as complete', codeAll.json.truncated === false && codeAll.json.nextOffset === null, `truncated=${codeAll.json.truncated}`)
+
   const badRegex = await callRoute(route.handler, {
     method: 'GET',
     url: `/dsh-loom/projects/${projectId}/code?pattern=${encodeURIComponent('(')}&regex=1`,

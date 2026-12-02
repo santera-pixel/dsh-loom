@@ -387,20 +387,28 @@ function registerLoomTools(ctx, store) {
       glob: { type: 'string', description: 'Restrict to matching files, e.g. src/**/*.ts.' },
       contextLines: { type: 'integer', description: 'Lines of context, 0–10 (default 2).' },
       limit: { type: 'integer', description: '1–500 matches (default 50).' },
+      offset: { type: 'integer', description: 'Matches to skip before this page (default 0). Use nextOffset from the previous page.' },
     }, ['pattern']),
     output: {
       schema: {},
       render(args, value) {
-        if (value.matches.length === 0) return textBlocks(`No matches for ${JSON.stringify(value.pattern)}${value.skipped > 0 ? ` (${value.skipped} files skipped)` : ''}.`)
+        if (value.matches.length === 0) {
+          const where = value.offset > 0 ? ` past offset ${value.offset}` : ''
+          return textBlocks(`No matches for ${JSON.stringify(value.pattern)}${where}${value.skipped > 0 ? ` (${value.skipped} files skipped)` : ''}.`)
+        }
         const fileCount = new Set(value.matches.map((match) => match.file)).size
         const scannedNote = `${value.scanned} file(s) scanned${value.skipped > 0 ? `, ${value.skipped} skipped` : ''}`
-        const lines = [`${value.matches.length} match(es) in ${fileCount} file(s) (${scannedNote}):`, '']
+        const range = value.offset > 0 ? ` from offset ${value.offset}` : ''
+        const lines = [`${value.matches.length} match(es) in ${fileCount} file(s)${range} (${scannedNote}):`, '']
         for (const match of value.matches) {
           lines.push(`${match.file}:${match.line}: ${match.text}`)
           const before = match.before ?? []
           for (let index = 0; index < before.length; index += 1) lines.push(`  ${match.line - before.length + index}: ${before[index]}`)
           const after = match.after ?? []
           for (let index = 0; index < after.length; index += 1) lines.push(`  ${match.line + 1 + index}: ${after[index]}`)
+        }
+        if (value.truncated === true && value.nextOffset !== null) {
+          lines.push('', `More matches follow. Next: search_code with offset=${value.nextOffset}.`)
         }
         return textBlocks(lines.join('\n'))
       },
@@ -419,6 +427,7 @@ function registerLoomTools(ctx, store) {
         glob: argString(args, 'glob') || undefined,
         contextLines: clampInt(argInt(args, 'contextLines', 2), 0, 10, 2),
         limit: clampInt(argInt(args, 'limit', 50), 1, 500, 50),
+        offset: clampInt(argInt(args, 'offset', 0), 0, 100000, 0),
       })
       return { pattern, ...result }
     },

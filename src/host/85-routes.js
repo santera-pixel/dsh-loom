@@ -334,7 +334,7 @@ function createLoomHandler(services) {
           const pattern = (url.searchParams.get('pattern') ?? '').trim()
           const graph = await graphForRead()
           if (graph === undefined || pattern === '') {
-            sendJson(response, 200, { pattern, matches: [] })
+            sendJson(response, 200, { pattern, matches: [], offset: 0, limit: 60, truncated: false, nextOffset: null })
             return
           }
           const found = await searchCode(graph, project.root, {
@@ -344,6 +344,7 @@ function createLoomHandler(services) {
             glob: url.searchParams.get('glob') ?? '',
             contextLines: clampInt(url.searchParams.get('context'), 0, 10, 2),
             limit: clampInt(url.searchParams.get('limit'), 1, 500, 60),
+            offset: clampInt(url.searchParams.get('offset'), 0, 100000, 0),
           })
           sendJson(response, 200, { pattern, ...found })
           return

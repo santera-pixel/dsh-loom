@@ -498,14 +498,21 @@ async function getCodeSnippet(graph, root, reference, options = {}) {
  * invalid regex is a caller error, and unreadable/binary/oversized files are
  * counted rather than silently dropped.
  *
- * @returns {Promise<{ pattern: string, scanned: number, skipped: number, matches: Array<{ file: string, line: number, text: string, before?: string[], after?: string[] }> }>}
+ * Results page with `offset`: the scan always starts at the first file, because
+ * the match order is the graph's file order and there is no cheaper cursor, but
+ * only the window `[offset, offset + limit)` is returned. One extra match is
+ * collected past the window so `truncated` is a fact rather than a guess, and
+ * `nextOffset` is the offset that continues from where this page stopped.
+ *
+ * @returns {Promise<{ pattern: string, scanned: number, skipped: number, offset: number, limit: number, truncated: boolean, nextOffset: number | null, matches: Array<{ file: string, line: number, text: string, before?: string[], after?: string[] }> }>}
  */
 async function searchCode(graph, root, options = {}) {
   const settings = options !== null && typeof options === 'object' ? options : {}
   const pattern = String(settings.pattern ?? '')
   const limit = clampInt(settings.limit, 0, 500, 80)
+  const offset = clampInt(settings.offset, 0, 100000, 0)
   const contextLines = clampInt(settings.contextLines, 0, 10, 0)
-  const empty = { pattern, scanned: 0, skipped: 0, matches: [] }
+  const empty = { pattern, scanned: 0, skipped: 0, offset, limit, truncated: false, nextOffset: null, matches: [] }
   if (pattern === '' || limit === 0) return empty
 
   const flags = settings.caseSensitive === true ? '' : 'i'
@@ -518,12 +525,14 @@ async function searchCode(graph, root, options = {}) {
 
   const glob = typeof settings.glob === 'string' && settings.glob.trim() !== '' ? compileGlobs([settings.glob]) : undefined
   const files = graph !== null && graph !== undefined && typeof graph.files === 'function' ? graph.files() : []
-  const matches = []
+  const collected = []
+  // One past the window: if it fills, there is at least one more match.
+  const windowEnd = offset + limit
   let scanned = 0
   let skipped = 0
 
   for (const file of files) {
-    if (matches.length >= limit) break
+    if (collected.length > windowEnd) break
     if (glob !== undefined && !glob(file)) continue
     const absolute = await safeAbsoluteReal(root, file)
     if (absolute === undefined) {
@@ -548,7 +557,7 @@ async function searchCode(graph, root, options = {}) {
     }
     scanned += 1
     const lines = read.text.split(/\r?\n/)
-    for (let index = 0; index < lines.length && matches.length < limit; index += 1) {
+    for (let index = 0; index < lines.length && collected.length <= windowEnd; index += 1) {
       if (!matcher.test(lines[index])) continue
       const match = { file, line: index + 1, text: trimText(lines[index], SEARCH_CODE_LINE_CHARS) }
       if (contextLines > 0) {
@@ -557,11 +566,22 @@ async function searchCode(graph, root, options = {}) {
           .slice(index + 1, Math.min(lines.length, index + 1 + contextLines))
           .map((line) => trimText(line, SEARCH_CODE_LINE_CHARS))
       }
-      matches.push(match)
+      collected.push(match)
     }
   }
 
-  return { pattern, scanned, skipped, matches }
+  const truncated = collected.length > windowEnd
+  const matches = collected.slice(offset, windowEnd)
+  return {
+    pattern,
+    scanned,
+    skipped,
+    offset,
+    limit,
+    truncated,
+    nextOffset: truncated ? offset + matches.length : null,
+    matches,
+  }
 }
 
 /** Ancestor symbol names of a node, outermost first (File/Folder stop the walk). */

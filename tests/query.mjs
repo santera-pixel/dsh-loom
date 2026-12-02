@@ -413,6 +413,24 @@ async function main() {
     }
     checker.check('invalid regex throws', invalidMessage.startsWith('invalid pattern:'), invalidMessage)
 
+    // --- searchCode paging -----------------------------------------------------
+    // `cast` appears in several files, so a limit of 1 leaves more behind.
+    const pageOne = await internals.searchCode(graph, root, { pattern: 'cast', glob: 'src/*.js', limit: 1 })
+    checker.equal('page one returns the limit', pageOne.matches.length, 1)
+    checker.equal('page one starts at offset 0', pageOne.offset, 0)
+    checker.check('page one reports more matches follow', pageOne.truncated === true && pageOne.nextOffset === 1, `truncated=${pageOne.truncated} next=${pageOne.nextOffset}`)
+    const pageTwo = await internals.searchCode(graph, root, { pattern: 'cast', glob: 'src/*.js', limit: 1, offset: pageOne.nextOffset })
+    checker.equal('page two returns the limit', pageTwo.matches.length, 1)
+    checker.equal('page two starts where page one stopped', pageTwo.offset, 1)
+    checker.check('pages do not overlap', pageTwo.matches[0].file !== pageOne.matches[0].file || pageTwo.matches[0].line !== pageOne.matches[0].line, `${pageOne.matches[0].file}:${pageOne.matches[0].line} vs ${pageTwo.matches[0].file}:${pageTwo.matches[0].line}`)
+    const allAtOnce = await internals.searchCode(graph, root, { pattern: 'cast', glob: 'src/*.js', limit: 500 })
+    checker.check('paging reconstructs the full result set', allAtOnce.matches.length >= 2 && allAtOnce.matches[0].file === pageOne.matches[0].file && allAtOnce.matches[1].file === pageTwo.matches[0].file, `${allAtOnce.matches.length} total`)
+    checker.check('the last page is not truncated', allAtOnce.truncated === false && allAtOnce.nextOffset === null, `truncated=${allAtOnce.truncated} next=${allAtOnce.nextOffset}`)
+    const pastEnd = await internals.searchCode(graph, root, { pattern: 'cast', glob: 'src/*.js', limit: 5, offset: 500 })
+    checker.check('an offset past the end is empty, not an error', pastEnd.matches.length === 0 && pastEnd.truncated === false, `${pastEnd.matches.length} matches`)
+    const exactFit = await internals.searchCode(graph, root, { pattern: 'cast', glob: 'src/*.js', limit: allAtOnce.matches.length })
+    checker.check('a page that exactly fits is not truncated', exactFit.truncated === false && exactFit.nextOffset === null, `truncated=${exactFit.truncated}`)
+
     // --- outline ---------------------------------------------------------------
     const outline = internals.outlineFile(graph, 'src/wizard.js')
     checker.equal('outline count', outline.count, 3)
