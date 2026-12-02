@@ -104,10 +104,10 @@ try {
   // The pulse is written to the canvas dataset every frame, so it can be
   // measured from the live renderer rather than from the math module.
   //
-  // The beat is 0.58 Hz (1.72 s per cycle). Sampling 2.5 s covers 1.48 cycles,
-  // which from a peak start contains exactly one trough -- so "it turns over"
-  // could never see two turns and failed on every run, on unmodified HEAD too.
-  // Four seconds covers 2.3 cycles from any phase.
+  // The beat is 0.58 Hz (1.72 s per cycle). The old 2.5 s window covered 1.48
+  // cycles, which from a peak start contains exactly one trough, so "it turns
+  // over" could never see two turns and failed on every run. Four seconds
+  // covers 2.3 cycles from any phase.
   const pulses = []
   for (let index = 0; index < 48; index += 1) {
     pulses.push(await evaluate(readCanvas))
@@ -141,11 +141,29 @@ try {
 
   // An indexing run collapses the sphere. ?indexing=1 makes the captured
   // project answer like a run in flight, so this is the real component path.
+  //
+  // Poll instead of sleeping a fixed time: the collapse is timed from the
+  // renderer's first frame after the reload, and a fixed 3.2 s wait measured
+  // whatever the page-load happened to leave (0.96 scale, 0.48 chaos on a slow
+  // load). Chaos reaches 1 at 0.45 s but the shrink only finishes at 0.9 s, so
+  // wait for both: the collapsed state is stable once the shrink is complete.
   const indexingUrl = new URL(pathToFileURL(preview).href)
   indexingUrl.searchParams.set('indexing', '1')
   await evaluate(`location.href = ${JSON.stringify(indexingUrl.href)}`)
-  await sleep(3200)
-  const collapsed = await evaluate(readCanvas)
+  let collapsed = null
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    await sleep(100)
+    let sample = null
+    try {
+      sample = await evaluate(readCanvas)
+    } catch {
+      continue // the navigation tore down the old context
+    }
+    if (sample !== null && sample.mode === 'indexing') {
+      collapsed = sample
+      if (sample.chaos >= 0.9 && sample.pulse <= 0.62) break
+    }
+  }
   checker.check('an indexing run is reported to the hero', collapsed !== null && collapsed.mode === 'indexing', `mode=${collapsed && collapsed.mode}`)
   checker.check('the sphere collapses while indexing', collapsed !== null && collapsed.pulse <= 0.62, `scale ${collapsed && collapsed.pulse}`)
   checker.check('the collapse reports chaos', collapsed !== null && collapsed.chaos >= 0.9, `chaos ${collapsed && collapsed.chaos}`)
