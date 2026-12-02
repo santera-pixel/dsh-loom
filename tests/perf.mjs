@@ -74,7 +74,10 @@ const WORST_CASE = [
   { id: 'python', file: 'generated.py', language: 'python', unit: 'def f():\n    return 1\n', base: 25000 },
   { id: 'ruby', file: 'generated.rb', language: 'ruby', unit: 'def f\n  1\nend\n', base: 25000 },
   { id: 'javascript', file: 'generated.js', language: 'javascript', unit: 'class A{\n', base: 25000 },
-  { id: 'markdown', file: 'generated.md', language: 'markdown', unit: '[', base: 100000, prefix: '# Generated\n\n' },
+  // A minified line of real links, not bare brackets: the fix short-circuits a
+  // line that contains no `](`, so bare `[` would no longer exercise the link
+  // loop at all and the check would pass without testing anything.
+  { id: 'markdown', file: 'generated.md', language: 'markdown', unit: '[a](b.md) ', base: 20000, prefix: '# Generated\n\n' },
   { id: 'dockerfile', file: 'Dockerfile', language: 'docker', unit: 'FROM a\n', base: 25000 },
   { id: 'terraform', file: 'generated.tf', language: 'terraform', unit: 'resource "a" "b" {\n  x = 1\n}\n', base: 25000 },
 ]
