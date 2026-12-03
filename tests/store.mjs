@@ -118,6 +118,40 @@ function sampleGraph(project, name) {
   checker.check('corrupt graph records a message', entry.error.includes('graph payload'))
   checker.equal('missing graph reads as undefined', await store.readGraph('demo-3'), undefined)
 }
+{
+  // A run that died mid-index leaves `status:indexing` on disk. No run can
+  // survive a restart, so load() has to reconcile it — otherwise the card claims
+  // to be indexing forever over an empty graph, which is what shipped in 1.5.
+  const home = await freshHome()
+  await mkdir(home, { recursive: true })
+  await writeFile(
+    join(home, 'registry.json'),
+    JSON.stringify({
+      projects: {
+        'stuck-1': {
+          id: 'stuck-1',
+          name: 'Stuck',
+          root: join(home, 'stuck'),
+          status: 'indexing',
+          nodes: 0,
+          edges: 0,
+          files: 0,
+        },
+        'fine-1': { id: 'fine-1', name: 'Fine', root: join(home, 'fine'), status: 'idle', nodes: 3 },
+      },
+    }),
+    'utf8',
+  )
+  const store = new LoomStore(home)
+  await store.load()
+  const stuck = store.getProject('stuck-1')
+  checker.equal('an interrupted run loads as errored, not indexing', stuck.status, 'error')
+  checker.check('the interrupted run says it was interrupted', stuck.error.includes('interrupted before it finished'))
+  checker.check('recovery counts the reconciled run', store.status().recovery.includes('1 interrupted index run(s)'))
+  checker.equal('a healthy project is left alone', store.getProject('fine-1').status, 'idle')
+  const onDisk = JSON.parse(await readFile(join(home, 'registry.json'), 'utf8'))
+  checker.equal('the reconciled status is persisted', onDisk.projects['stuck-1'].status, 'error')
+}
 
 // --- settings -------------------------------------------------------------
 {
