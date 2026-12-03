@@ -73,6 +73,18 @@ const reference = results[0]?.qname ?? hotspot?.qname ?? ''
 PAYLOAD[`/dsh-loom/projects/${projectId}/snippet`] = await get(
   `/dsh-loom/projects/${projectId}/snippet?reference=${encodeURIComponent(reference)}&context=6`,
 )
+// The outline is a separate route, and a shot that opens the drawer on Outline
+// without it renders the empty state instead of the product working.
+const outlineFile = String(
+  PAYLOAD[`/dsh-loom/projects/${projectId}/snippet`].snippet?.file ??
+  PAYLOAD[`/dsh-loom/projects/${projectId}/search`].results?.[0]?.file ??
+  '',
+)
+if (outlineFile !== '') {
+  PAYLOAD[`/dsh-loom/projects/${projectId}/outline`] = await get(
+    `/dsh-loom/projects/${projectId}/outline?file=${encodeURIComponent(outlineFile)}`,
+  )
+}
 // Trace wants a qualified name: a bare symbol name resolves only when unique,
 // and in a real repo it usually is not.
 const traceFrom = reference
@@ -227,15 +239,19 @@ const mountScript = `// Render the real board against the captured payloads, the
     const scene = params.get('scene')
     if (scene === 'inspect') {
       // Type a query in the terminal card, run it, then open the first hit.
+      // The row has to come from the terminal's own result list: every panel on
+      // the board renders \`.loom-line\`, so a document-wide query picks a side
+      // column row and the shot ends up showing the wrong thing.
       const terminal = containing('.loom-panel', 'Terminal')
       fill(terminal === undefined ? null : terminal.querySelector('input.loom-input'), route.searchTerm)
       await wait(200)
       const run = terminal === undefined ? undefined : byText('button', 'Run') ?? containing('button', 'Run')
       if (run !== undefined) run.click()
       await wait(900)
-      const first = document.querySelector('.loom-panel .loom-line')
-      if (first !== null) first.click()
-      await wait(700)
+      const rows = terminal === undefined ? [] : Array.from(terminal.querySelectorAll('.loom-line[role="button"]'))
+      const first = rows.find((row) => (row.textContent || '').includes(route.searchTerm)) ?? rows[0]
+      if (first !== undefined) first.click()
+      await wait(900)
     }
     if (scene === 'form') {
       const add = containing('.loom-panel', 'Add project')

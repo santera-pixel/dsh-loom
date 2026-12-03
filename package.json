@@ -1,7 +1,7 @@
 {
   "name": "dsh-loom",
   "version": "1.6.1",
-  "description": "Loom: codebase memory for the DSH Web GUI. A persistent, queryable code intelligence graph (symbols, calls, imports, infra, docs) built natively inside DeepSeek Harness, with 17 agent tools and a Lens-style panel. No external binaries, no MCP bridge.",
+  "description": "Codebase memory for DeepSeek Harness. Loom reads a repository once, keeps the symbols and the lines between them in a graph, and gives the agent 17 tools to query it instead of grepping. Ships a panel that shows the same graph.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

@@ -107,8 +107,10 @@ function answer(path) {
     return { query: term, total: 1, results: [{ id: 'demo:castAll', label: 'Function', name: 'castAll', file: 'src/a.js', line: 3, score: 1 }] }
   }
   if (bare === '/projects/demo/snippet') {
-    // The host answers with `text`; the gui fixture uses `code`. Both must render.
-    return { reference: query(path, 'reference'), node: NODES[2], file: 'src/a.js', startLine: 3, endLine: 5, text: 'export function castAll() {\n  helper()\n}', truncated: false }
+    // The real route answers `{reference, snippet: {node, file, text}}`. The
+    // fixture used to answer the flat shape, which is why the panel could read
+    // the wrong level and still look green.
+    return { reference: query(path, 'reference'), snippet: { node: NODES[2], file: 'src/a.js', startLine: 3, endLine: 5, text: 'export function castAll() {\n  helper()\n}', truncated: false } }
   }
   if (bare === '/projects/demo/outline') {
     const file = query(path, 'file')

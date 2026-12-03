@@ -13,8 +13,17 @@ const fetchGraph = (projectId, params = {}) => {
 }
 const fetchSearch = (projectId, query, limit) =>
   api(projectPath(projectId, `/search?q=${encodeURIComponent(query)}&limit=${Number(limit) || 40}`))
-const fetchSnippet = (projectId, reference, context) =>
-  api(projectPath(projectId, `/snippet?reference=${encodeURIComponent(reference)}&context=${Number(context) || 8}`))
+// The route answers `{reference, snippet}`, where `snippet` holds the node, the
+// file and the text. Unwrap it here so every caller reads one flat shape; a
+// caller that got the envelope instead would render an empty body and look like
+// a file with no source in it.
+const fetchSnippet = async (projectId, reference, context) => {
+  const answer = await api(projectPath(projectId, `/snippet?reference=${encodeURIComponent(reference)}&context=${Number(context) || 8}`))
+  if (answer === null || typeof answer !== 'object') return answer
+  const inner = answer.snippet
+  if (inner === null || typeof inner !== 'object') return answer
+  return { reference: answer.reference, ...inner }
+}
 const fetchOutline = (projectId, file) => api(projectPath(projectId, `/outline?file=${encodeURIComponent(file)}`))
 const fetchTrace = (projectId, request) => {
   const query = new URLSearchParams({ from: request.from, mode: request.mode, direction: request.direction })

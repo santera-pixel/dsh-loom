@@ -312,6 +312,9 @@ textarea.loom-input{height:auto;padding:7px 8px;resize:vertical;line-height:1.5}
   font-family:var(--mono);font-size:11px;color:var(--ink-2);text-align:center;padding:24px}
 .loom-boot b{font-size:22px;letter-spacing:.42em;color:var(--ink-1)}
 .loom-peek{position:absolute;right:12px;bottom:12px;width:min(390px,70%);z-index:3;display:flex;flex-direction:column;gap:6px;
+  /* The hero clips its children, so the card has to fit inside it: without a
+     ceiling the source block runs past the bottom edge and is cut mid-line. */
+  max-height:calc(100% - 24px);overflow:auto;scrollbar-width:thin;
   padding:9px 10px;border:1px solid var(--line-2);border-radius:4px;background:rgba(7,8,10,.94);backdrop-filter:blur(8px);
   box-shadow:0 18px 40px rgba(0,0,0,.55)}
 .loom-toast{position:fixed;right:18px;bottom:16px;z-index:40;display:flex;align-items:center;gap:8px;max-width:520px}
