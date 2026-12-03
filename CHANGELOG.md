@@ -53,10 +53,12 @@ found a guard bypass, an out-of-memory index and a stale-status bug.
 - **OOM on a real large repository** — `D:\Pi-Project` died after 246 s at the
   persisted 50 MB cap. With the read cap it indexes at the default heap: 6,494
   files, 69,767 nodes, 198,444 edges, 20 s, 992 MB peak RSS.
-- **A crashed run left a permanent "indexing" card** — `load()` now reconciles
-  `status:"indexing"` rows to `error` and says so in the recovery banner.
+- A crashed run left a permanent "indexing" card — `load()` now reconciles
+  `status:"indexing"` rows to `error` and says so in the recovery banner. The
+  write-back is best effort: a read-only or locked `registry.json` degrades to an
+  in-memory correction instead of failing the load and 400-ing every route.
 - A self-junction was offered as a folder, and a folder holding only a skipped
-  link claimed to be empty.
+  link claimed to be empty. The reason now also names how many files are there.
 - The picker painted cyan focus rings and a 9 px chip after the palette landed;
   `.loom-btn` had no focus rule at all and `.loom-form` was used but never
   defined.
