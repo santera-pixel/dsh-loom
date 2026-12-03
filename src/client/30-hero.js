@@ -16,20 +16,30 @@ uniform float uBreath;
 uniform float uFade;
 uniform float uPulse;
 uniform float uChaos;
+uniform float uWave;
 varying float vGlow;
 varying float vPulse;
 varying float vKind;
 varying vec3 vColour;
 varying float vSel;
 void main() {
-  vec3 p = uRot * aPos * uBreath;
+  // A travelling ripple, not a uniform scale: two sine bands on different axes,
+  // so opposite points of the shell are out of phase. This is the same formula
+  // as heroWave() in 20-gl.js, which the Canvas2D path calls — keep them equal.
+  float primary = sin(2.6 * (aPos.x * 0.9 + aPos.y * 0.4 + aPos.z * 0.2) - 0.62 * uTime * 6.2831853);
+  float secondary = sin(3.64 * (aPos.y * 0.8 - aPos.z * 0.6) + 0.41 * uTime * 6.2831853 + 1.7);
+  float travel = (primary * 0.055 + secondary * 0.022) * uWave;
+  vec3 p = uRot * aPos * (uBreath * (1.0 + travel));
   float depth = 1.0 + p.z * 0.35;
   gl_Position = vec4(vec2(p.x / depth / uAspect, p.y / depth) * uZoom * uFit, 0.0, 1.0);
   float twinkle = 0.7 + 0.3 * sin(uTime * (0.9 + aRand * 2.2) + aRand * 31.4);
   // Chaos is the indexing state: every dot gets its own fast, uneven flicker,
   // so the shell stutters instead of breathing.
   float flicker = 1.0 + uChaos * (0.5 * sin(uTime * (6.0 + aRand * 17.0) + aRand * 97.0) + (aRand - 0.5) * 0.9);
-  gl_PointSize = uSize * (0.62 + aRand * 1.25) * twinkle * (0.94 + 0.18 * uPulse) * max(0.25, flicker) / depth * mix(1.0, 3.4, aSel);
+  // The crest of the ripple reads slightly larger, so the wave is legible even
+  // where its radial travel is edge-on to the camera.
+  float crest = 1.0 + primary * 0.22 * uWave;
+  gl_PointSize = uSize * (0.62 + aRand * 1.25) * twinkle * (0.94 + 0.18 * uPulse) * crest * max(0.25, flicker) / depth * mix(1.0, 3.4, aSel);
   vGlow = twinkle * (0.72 + 0.46 * uPulse);
   vPulse = uPulse;
   vKind = aKind;
@@ -69,8 +79,15 @@ uniform mat3 uRot;
 uniform float uZoom;
 uniform float uAspect;
 uniform float uFit;
+uniform float uTime;
+uniform float uWave;
 void main() {
-  vec3 p = uRot * aPos;
+  // The lattice rides the same ripple as the points, or the edges would detach
+  // from the shell they connect.
+  float primary = sin(2.6 * (aPos.x * 0.9 + aPos.y * 0.4 + aPos.z * 0.2) - 0.62 * uTime * 6.2831853);
+  float secondary = sin(3.64 * (aPos.y * 0.8 - aPos.z * 0.6) + 0.41 * uTime * 6.2831853 + 1.7);
+  float travel = (primary * 0.055 + secondary * 0.022) * uWave;
+  vec3 p = uRot * aPos * (1.0 + travel);
   gl_Position = vec4(vec2(p.x / uAspect, p.y) / (1.0 + p.z * 0.35) * uZoom * uFit, 0.0, 1.0);
 }
 `
@@ -500,13 +517,20 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
   }
   upload()
 
+  // The panel mounts the hero before the graph has arrived: boot() is two round
+  // trips, so the first render sees an empty node list. `upload()` used to run
+  // only here, which left the position buffer holding zero points while the loop
+  // asked for data.count of them — the sphere stayed blank until a resize
+  // re-ran the effect and uploaded again. Refill whenever the payload changes.
+  let uploaded = dataRef.current
+
   const locate = (program, names) => {
     const result = {}
     for (const name of names) result[name] = gl.getUniformLocation(program, name)
     return result
   }
-  const pointUniforms = locate(pointProgram, ['uRot', 'uTime', 'uSize', 'uZoom', 'uAspect', 'uFit', 'uBreath', 'uFade', 'uPulse', 'uChaos'])
-  const lineUniforms = locate(lineProgram, ['uRot', 'uZoom', 'uColor', 'uAspect', 'uFit'])
+  const pointUniforms = locate(pointProgram, ['uRot', 'uTime', 'uSize', 'uZoom', 'uAspect', 'uFit', 'uBreath', 'uFade', 'uPulse', 'uChaos', 'uWave'])
+  const lineUniforms = locate(lineProgram, ['uRot', 'uZoom', 'uColor', 'uAspect', 'uFit', 'uTime', 'uWave'])
   const glowUniforms = locate(glowProgram, ['uColor', 'uPulse', 'uCore', 'uAspect'])
   const leadUniforms = locate(leadProgram, ['uColor'])
 
@@ -554,6 +578,17 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     const matrix = rotationMatrix(view.yaw, view.pitch)
     const pulse = motion.pulse
     const breath = motion.scale
+    // Reduced motion keeps the ripple's shape and cuts its travel, so the shell
+    // still reads as a wave rather than freezing into a plain sphere.
+    const waveGain = reduced ? HERO_WAVE.reducedGain : 1
+    // A new graph (first load, project switch, kind filter) replaces the payload
+    // object; the buffers are refilled here, inside the loop, so the sphere
+    // appears the moment the data does instead of waiting for a resize.
+    if (dataRef.current !== uploaded) {
+      uploaded = dataRef.current
+      upload()
+      lastSelection = Symbol('none')
+    }
     if (canvasRef.current && canvasRef.current.dataset) {
       canvasRef.current.dataset.yaw = view.yaw.toFixed(3)
       canvasRef.current.dataset.animating = animating ? '1' : '0'
@@ -561,6 +596,10 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
       canvasRef.current.dataset.glow = Number(pulse).toFixed(4)
       canvasRef.current.dataset.mode = motion.mode
       canvasRef.current.dataset.chaos = Number(motion.chaos || 0).toFixed(3)
+      // Two antipodal probes, so a browser can measure that the shell ripples
+      // rather than scaling: these are the radii the shader is using this frame.
+      canvasRef.current.dataset.wave = heroWave([1, 0, 0], now, { reduced }).radius.toFixed(4)
+      canvasRef.current.dataset.waveOpposite = heroWave([-1, 0, 0], now, { reduced }).radius.toFixed(4)
     }
 
     gl.viewport(0, 0, canvas.width, canvas.height)
@@ -584,6 +623,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     gl.uniform1f(lineUniforms.uZoom, view.zoom)
     gl.uniform1f(lineUniforms.uAspect, aspect)
     gl.uniform1f(lineUniforms.uFit, HERO_FIT)
+    gl.uniform1f(lineUniforms.uTime, now)
+    gl.uniform1f(lineUniforms.uWave, waveGain)
     gl.uniform4f(lineUniforms.uColor, 0.545, 0.576, 0.620, 0.10 + motion.glow * 0.10)
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuffer)
     const linePos = gl.getAttribLocation(lineProgram, 'aPos')
@@ -612,6 +653,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     gl.uniform1f(pointUniforms.uBreath, breath)
     gl.uniform1f(pointUniforms.uPulse, pulse)
     gl.uniform1f(pointUniforms.uChaos, motion.chaos || 0)
+    gl.uniform1f(pointUniforms.uWave, waveGain)
     const posAttr = gl.getAttribLocation(pointProgram, 'aPos')
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.pos)
     gl.enableVertexAttribArray(posAttr)
@@ -767,6 +809,8 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
       canvasRef.current.dataset.glow = Number(motion.pulse).toFixed(4)
       canvasRef.current.dataset.mode = motion.mode
       canvasRef.current.dataset.chaos = Number(motion.chaos || 0).toFixed(3)
+      canvasRef.current.dataset.wave = heroWave([1, 0, 0], now, { reduced }).radius.toFixed(4)
+      canvasRef.current.dataset.waveOpposite = heroWave([-1, 0, 0], now, { reduced }).radius.toFixed(4)
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0)
     context.clearRect(0, 0, size.width, size.height)
@@ -783,9 +827,19 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
     context.fillRect(0, 0, size.width, size.height)
     const data = dataRef.current
     const selected = heroSelectedIndex(data, selectedRef.current)
+    const waveGain = reduced ? HERO_WAVE.reducedGain : 1
     if (selected >= 0) {
+      const anchor = heroWave(
+        [data.positions[selected * 3], data.positions[selected * 3 + 1], data.positions[selected * 3 + 2]],
+        now,
+        { reduced },
+      )
       const point = projectHero(
-        [data.positions[selected * 3] * breath, data.positions[selected * 3 + 1] * breath, data.positions[selected * 3 + 2] * breath],
+        [
+          data.positions[selected * 3] * breath * anchor.radius,
+          data.positions[selected * 3 + 1] * breath * anchor.radius,
+          data.positions[selected * 3 + 2] * breath * anchor.radius,
+        ],
         matrix,
         view.zoom,
         aspect,
@@ -799,8 +853,19 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
       context.stroke()
     }
     for (let index = 0; index < data.count; index += 1) {
+      // The same ripple the vertex shader applies, so the fallback renderer is
+      // the same sphere and not a plain breathing one.
+      const wave = heroWave(
+        [data.positions[index * 3], data.positions[index * 3 + 1], data.positions[index * 3 + 2]],
+        now,
+        { reduced },
+      )
       const point = projectHero(
-        [data.positions[index * 3] * breath, data.positions[index * 3 + 1] * breath, data.positions[index * 3 + 2] * breath],
+        [
+          data.positions[index * 3] * breath * wave.radius,
+          data.positions[index * 3 + 1] * breath * wave.radius,
+          data.positions[index * 3 + 2] * breath * wave.radius,
+        ],
         matrix,
         view.zoom,
         aspect,
@@ -811,7 +876,7 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
       const twinkle = reduced ? 1 : 0.7 + 0.3 * Math.sin(now * (0.9 + data.random[index] * 2.2) + data.random[index] * 31.4)
       const chaos = motion.chaos || 0
       const flicker = 1 + chaos * (Math.sin(now * (6 + data.random[index] * 17) + data.random[index] * 97) * 0.5)
-      const sizePx = ((0.9 + data.random[index] * 1.5) / point.depth) * twinkle * flicker * (0.88 + motion.pulse * 0.32) * (isSelected ? 3.4 : 1)
+      const sizePx = ((0.9 + data.random[index] * 1.5) / point.depth) * twinkle * flicker * (0.88 + motion.pulse * 0.32) * wave.size * (isSelected ? 3.4 : 1)
       context.globalAlpha = isSelected ? 1 : Math.max(0.2, (0.85 / point.depth) * twinkle * (0.72 + motion.pulse * 0.45) * flicker)
       context.fillStyle = isSelected ? '#ffffff' : kindCss(data, index)
       context.beginPath()

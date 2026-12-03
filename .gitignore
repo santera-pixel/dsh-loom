@@ -9,4 +9,5 @@ dist/
 docs/media/shots-local/
 docs/preview/
 .tmp-sphere-profile/
+.tmp-firstpaint-profile/
 .agent-teams/

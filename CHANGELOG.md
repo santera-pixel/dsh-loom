@@ -4,6 +4,40 @@ All notable changes to Loom are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-03
+
+Three things the board got wrong in use: the sphere breathed instead of moving,
+Browse opened a list instead of the system dialog, and the dots only appeared
+after the window was resized.
+
+### Fixed
+
+- **The sphere ripples now.** The shell was scaled uniformly by `uBreath`, which
+  reads as a static grow-and-shrink. `heroWave()` in `src/client/20-gl.js`
+  displaces every point by two sine bands on different axes, so opposite points
+  are out of phase and the motion travels across the surface. The vertex shader
+  carries the same formula and constants, the edge lattice ripples with it, and
+  the Canvas2D fallback uses the same function. Reduced motion cuts the travel to
+  45% instead of freezing it.
+- **Browse opens the system folder dialog.** `ctx.uiWorkspace.pickDirectory()`
+  returns an absolute path, which is what the host needs to index; the browser's
+  `showDirectoryPicker()` cannot. The in-panel listing stays as the fallback for
+  a host that composes no chooser, and the rail says which one it used — a
+  cancel changes nothing, a refusal is reported with its reason.
+- **Dots appear on first paint.** The point buffers were uploaded once at mount,
+  before the graph arrived, so the loop asked for 900 points from a 500-point
+  buffer and drew nothing until a resize re-ran the effect. The buffers are now
+  refilled inside the render loop whenever the payload changes.
+
+### Added
+
+- **`tests/first-paint.mjs`** (7 checks) and **`tests/native-picker.mjs`**
+  (21 checks), plus 10 new checks in `tests/board.mjs` and 4 in
+  `tests/sphere-motion.mjs`. `first-paint` holds the `/graph` answer back in real
+  Chromium and compares `bufferData` sizes against `drawArrays` counts; the
+  shader constants are parsed out of the source so they cannot drift from
+  `HERO_WAVE`.
+
 ## [1.6.0] - 2026-12-03
 
 Every surface you touch now does something, the neon is gone, and a project is

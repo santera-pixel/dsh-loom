@@ -40,6 +40,52 @@ const HERO_GOLDEN = Math.PI * (3 - Math.sqrt(5))
 // enough to read as motion without making the sphere hard to click.
 const HERO_SPIN_RATE = 0.35
 
+// The shell's ripple. A uniform scale reads as breathing — the whole sphere
+// growing and shrinking at once — which is what the panel used to do. These
+// numbers make a wave travel across the surface instead: two sine bands on
+// different axes, so opposite points of the shell are out of phase and the
+// motion reads as a ripple crossing the sphere rather than a size change.
+//
+// The shader and the Canvas2D path both call heroWave(), so the two renderers
+// displace the same point by the same amount.
+const HERO_WAVE = Object.freeze({
+  // Spatial frequency of the primary band, in radians per unit radius.
+  lobes: 2.6,
+  // Phase travel, in cycles per second. Slow enough to read as a swell.
+  speed: 0.62,
+  // Radial travel of the primary band, as a fraction of the unit radius.
+  amp: 0.055,
+  // A second, slower band on another axis, so the ripple never looks like a
+  // single clean ring travelling one way.
+  crossLobes: 3.64,
+  crossSpeed: -0.41,
+  crossAmp: 0.022,
+  // How much the wave changes a point's size: crests read slightly larger, so
+  // the ripple is legible even where the radial travel is edge-on.
+  sizeAmp: 0.22,
+  // Reduced motion keeps the shape and cuts the travel.
+  reducedGain: 0.45,
+})
+
+/**
+ * Radial displacement of one shell point at one moment.
+ *
+ * `point` is the unit-sphere position (the same value the vertex shader gets as
+ * aPos), `time` is seconds. Returns the multiplier to apply to the radius, the
+ * size multiplier, and the raw primary phase so callers can share it.
+ */
+function heroWave(point, time, options = {}) {
+  const gain = options.reduced === true ? HERO_WAVE.reducedGain : 1
+  const t = time
+  const x = point[0]
+  const y = point[1]
+  const z = point[2]
+  const primary = Math.sin(HERO_WAVE.lobes * (x * 0.9 + y * 0.4 + z * 0.2) - HERO_WAVE.speed * t * Math.PI * 2)
+  const secondary = Math.sin(HERO_WAVE.crossLobes * (y * 0.8 - z * 0.6) - HERO_WAVE.crossSpeed * t * Math.PI * 2 + 1.7)
+  const travel = (primary * HERO_WAVE.amp + secondary * HERO_WAVE.crossAmp) * gain
+  return { radius: 1 + travel, size: 1 + primary * HERO_WAVE.sizeAmp * gain, phase: primary }
+}
+
 /** Does the platform ask for reduced motion? */
 function prefersReducedMotion() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false

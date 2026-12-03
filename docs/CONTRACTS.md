@@ -184,10 +184,15 @@ never looks like a fresh install.
   somewhere: a top file opens the dossier Outline on that file, a package opens
   its first file, a trace hop opens the inspector. `openFile(file)` on the store
   is the shell's one entry point for that, threaded down to the cards.
-- The picker (`src/client/45-picker.js`) never asks the browser for a folder:
-  `showDirectoryPicker()` cannot return an absolute path, so browsing is a
-  host-side listing (`GET /fs/list`) with breadcrumbs, a debounced server-side
-  filter, and `POST /projects/inspect` on confirm.
+- Browse opens the host's own folder dialog. `ctx.uiWorkspace.pickDirectory()`
+  is the only way to get an absolute path out of a chooser — the browser's
+  `showDirectoryPicker()` hands back a handle, never a path — so `apply(ctx)`
+  parks that service in `00-boot.js` (`setNativePicker`) and the rail calls
+  `pickNativeFolder()`. The in-panel listing (`src/client/45-picker.js`,
+  `GET /fs/list` with breadcrumbs, a debounced server-side filter and
+  `POST /projects/inspect` on confirm) is the fallback for a host that composes
+  no chooser, and the rail names which one it used: a cancel changes nothing, a
+  refusal is reported with its reason, and neither is silent.
 
 ## 7. Colour
 
@@ -239,6 +244,17 @@ on the two raised surfaces.
   `tests/ingest-ui.mjs` drives the Traces panel the same way — paste, record,
   read the answer — and asserts that every string it renders is a value in
   `locale/en.json` with a translated counterpart in `locale/zh.json`.
+- Two suites drive the shipped bundle in real Chromium over CDP, because the
+  claims they make cannot be settled in jsdom: `tests/sphere-motion.mjs` (the
+  sphere rotates, pulses, ripples and collapses, measured from the canvas
+  dataset) and `tests/first-paint.mjs` (the point buffers are refilled when the
+  graph arrives, measured from `bufferData` sizes against `drawArrays` counts).
+  Both skip with a loud message when no Chromium or no preview build is present.
+- `tests/native-picker.mjs` renders the bundle with a fake `uiWorkspace` and
+  drives Browse: a chosen path lands in the field and reaches
+  `POST /projects/inspect`, a cancel changes nothing, a throwing chooser is
+  reported and falls back to the listing, and a host without a chooser keeps the
+  listing.
 
 ## 9. Visual language
 
@@ -272,12 +288,28 @@ surface around it.
 - Points are a Fibonacci shell of the slice (`HERO_MAX_POINTS` 2200), coloured by
   node kind, twinkling from `uTime`; edges are a sparse additive lattice capped
   at `HERO_MAX_EDGES`.
+- The shell **ripples**; it does not scale. `heroWave(point, time)` in
+  `20-gl.js` displaces each point by two sine bands on different axes
+  (`HERO_WAVE`: 2.6 lobes at 0.62 cycles/s, plus a 3.64-lobe cross band), so
+  opposite points of the sphere are out of phase and the motion reads as a wave
+  crossing the surface. The vertex shader carries the same formula and the same
+  constants — `tests/board.mjs` parses them out of the shader source and fails
+  if they drift from `HERO_WAVE`, and `tests/sphere-motion.mjs` measures two
+  antipodal probes in a real browser. A uniform `uBreath` scale is the bug this
+  replaced.
 - The core is an additive glow whose brightness follows `uPulse` (a 1.5 rad/s
   sine). It drifts (yaw += 0.0016 per frame) unless the user has dragged.
 - Drag orbits, wheel zooms. `HERO_FIT` is shared by the shader and the CPU
   projection, so a click lands on the point under the cursor.
-- `prefers-reduced-motion: reduce` stops the drift and the pulse; the sphere is
-  still orbitable.
+- The point buffers are refilled **inside the render loop** whenever the payload
+  object changes, not once at mount: the panel mounts the hero before the graph
+  arrives, so a mount-time upload fills the buffers from an empty slice and the
+  loop then asks for more points than the buffer holds. `tests/first-paint.mjs`
+  holds the `/graph` answer back in real Chromium and compares `bufferData`
+  sizes against `drawArrays` counts.
+- `prefers-reduced-motion: reduce` halves the drift and cuts the ripple's travel
+  to `HERO_WAVE.reducedGain` (0.45) instead of freezing it; the sphere is still
+  orbitable.
 - Sticky tags float over the sphere for the busiest nodes and the largest files.
 
 ### The dossier

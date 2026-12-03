@@ -124,3 +124,74 @@ function Label({ children }) {
 function Dot({ tone }) {
   return h('span', { className: cx('loom-dot', tone && `is-${tone}`) })
 }
+
+// The host's native folder chooser. The slot system mounts the panel without
+// props, so apply(ctx) parks the service here instead of threading it through
+// every component between the root and the rail.
+//
+// pickDirectory() is the only way to get an absolute path out of a folder
+// dialog: the browser's showDirectoryPicker() hands back a handle, never a
+// path, which is why the panel grew its own listing in the first place.
+//
+// The service is resolved on every call rather than cached at apply() time: a
+// host may compose uiWorkspace after the panel mounts, and a cached null would
+// then keep Browse on the fallback listing for the life of the page.
+let NATIVE_PICKER = null
+let NATIVE_CONTEXT = null
+
+/**
+ * Hand the plugin context (or null) to the panel; the service is read lazily.
+ *
+ * Returns a restore function, because the holder is module-level: two panels on
+ * one page (the suite mounts two) must not leave the survivor pointing at the
+ * context that was disposed last.
+ */
+function setNativePicker(context) {
+  const previous = NATIVE_CONTEXT
+  NATIVE_CONTEXT = context !== null && typeof context === 'object' && typeof context.get === 'function' ? context : null
+  NATIVE_PICKER = null
+  return () => {
+    NATIVE_CONTEXT = previous
+    NATIVE_PICKER = null
+  }
+}
+
+/** The uiWorkspace service, or null when this host composes none. */
+function nativePickerService() {
+  if (NATIVE_PICKER !== null) return NATIVE_PICKER
+  if (NATIVE_CONTEXT === null) return null
+  let service = null
+  try {
+    service = NATIVE_CONTEXT.get('uiWorkspace')
+  } catch (error) {
+    return null
+  }
+  if (service === null || typeof service !== 'object' || typeof service.pickDirectory !== 'function') return null
+  NATIVE_PICKER = service
+  return service
+}
+
+/** Is the OS folder dialog available in this host? */
+function hasNativePicker() {
+  return nativePickerService() !== null
+}
+
+/**
+ * Open the OS folder dialog.
+ *
+ * Resolves to `{ ok: true, path }`, `{ ok: false, reason: 'cancelled' }` when
+ * the reader closed it, `{ ok: false, reason: 'unavailable' }` when the host
+ * has no chooser, or `{ ok: false, reason: 'failed', error }`. The caller says
+ * which of those happened; none of them is silent.
+ */
+async function pickNativeFolder() {
+  const service = nativePickerService()
+  if (service === null) return { ok: false, reason: 'unavailable' }
+  try {
+    const chosen = await service.pickDirectory()
+    if (typeof chosen !== 'string' || chosen.trim() === '') return { ok: false, reason: 'cancelled' }
+    return { ok: true, path: chosen }
+  } catch (error) {
+    return { ok: false, reason: 'failed', error: error && error.message ? error.message : String(error) }
+  }
+}

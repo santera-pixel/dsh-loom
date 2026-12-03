@@ -36,6 +36,30 @@ function ProjectRail({ state, store, addInputId }) {
     await inspect(path)
   }
 
+  // Browse opens the host's own folder dialog, which is the only way to get an
+  // absolute path back. When the host composes no chooser, the panel's listing
+  // is the fallback — and the rail says which one it used, so a reader never
+  // wonders why a different window appeared.
+  const browse = async () => {
+    if (hasNativePicker() !== true) {
+      setBrowsing(true)
+      return
+    }
+    setError('')
+    const result = await pickNativeFolder()
+    if (result.ok === true) {
+      await chooseFolder(result.path)
+      return
+    }
+    if (result.reason === 'cancelled') return
+    if (result.reason === 'unavailable') {
+      setBrowsing(true)
+      return
+    }
+    setError(`the folder dialog could not open (${result.error}); use the in-panel listing instead`)
+    setBrowsing(true)
+  }
+
   const submit = async () => {
     if (root.trim() === '') {
       setError('a folder path is required')
@@ -138,7 +162,7 @@ function ProjectRail({ state, store, addInputId }) {
                   'div',
                   { className: 'loom-row', style: { gap: '4px' } },
                   h('input', { id: addInputId, className: 'loom-input', placeholder: 'D:\\path\\to\\repo', value: root, onChange: (event) => setRoot(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') inspect() } }),
-                  h(Button, { kind: 'ghost', icon: 'folder', onClick: () => setBrowsing(true), title: 'Browse the filesystem for a folder' }, 'Browse'),
+                  h(Button, { kind: 'ghost', icon: 'folder', onClick: browse, title: hasNativePicker() ? 'Open the system folder dialog' : 'Browse the filesystem for a folder' }, 'Browse'),
                 ),
               ),
           // While the picker is open the root is still the previous value, so

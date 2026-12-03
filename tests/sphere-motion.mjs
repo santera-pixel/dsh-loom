@@ -94,7 +94,7 @@ try {
     return reply.result?.result?.value
   }
 
-  const readCanvas = "(() => { const c = document.querySelector('.loom-hero canvas'); return c === null ? null : { yaw: Number(c.dataset.yaw), animating: c.dataset.animating, renderer: c.dataset.renderer, pulse: Number(c.dataset.pulse), glow: Number(c.dataset.glow), mode: c.dataset.mode, chaos: Number(c.dataset.chaos) } })()"
+  const readCanvas = "(() => { const c = document.querySelector('.loom-hero canvas'); return c === null ? null : { yaw: Number(c.dataset.yaw), animating: c.dataset.animating, renderer: c.dataset.renderer, pulse: Number(c.dataset.pulse), glow: Number(c.dataset.glow), mode: c.dataset.mode, chaos: Number(c.dataset.chaos), wave: Number(c.dataset.wave), waveOpposite: Number(c.dataset.waveOpposite) } })()"
   await sleep(2600)
   const first = await evaluate(readCanvas)
   checker.check('the hero mounted', first !== null)
@@ -132,6 +132,20 @@ try {
   checker.check('the pulse turns over instead of ramping', turns >= 2, `${turns} direction changes in glow: ${glowValues.map((value) => value.toFixed(2)).join(' ')}`)
   checker.check('the glow swings over 4 s', Math.max(...glowValues) - Math.min(...glowValues) >= 0.3, `glow swing ${(Math.max(...glowValues) - Math.min(...glowValues)).toFixed(3)}`)
   checker.check('the resting mode is reported', usable.every((entry) => entry.mode === 'idle'), usable.map((entry) => entry.mode).slice(0, 3).join(','))
+
+  // The shell has to ripple, not breathe. A uniform scale moves every point by
+  // the same factor, so two antipodal probes would always report the same
+  // radius; a travelling wave puts them out of phase. Measured from the live
+  // renderer, not from the math module, so a shader that ignores uWave fails.
+  const waveValues = usable.map((entry) => entry.wave)
+  const oppositeValues = usable.map((entry) => entry.waveOpposite)
+  checker.check('the renderer reports the wave every frame', usable.length >= 25 && waveValues.every((value) => Number.isFinite(value) && value > 0), `${usable.length} samples`)
+  const waveSwing = waveValues.length > 0 ? Math.max(...waveValues) - Math.min(...waveValues) : 0
+  checker.check('the shell ripples over 4 s', waveSwing >= 0.02, `radius swing ${waveSwing.toFixed(4)}`)
+  const phaseGap = Math.max(...waveValues.map((value, index) => Math.abs(value - oppositeValues[index])))
+  checker.check('opposite points of the shell are out of phase', phaseGap >= 0.02, `max gap ${phaseGap.toFixed(4)}`)
+  const samePhase = waveValues.every((value, index) => Math.abs(value - oppositeValues[index]) < 0.001)
+  checker.check('the shell is not scaling uniformly', samePhase === false, samePhase ? 'both probes moved together' : 'probes diverge')
   console.log(`sphere-motion: pulse swing ${pulseSwing.toFixed(4)} scale, ${turns} direction changes in 4 s`)
 
   // Pause via the real control, then confirm the camera stops.

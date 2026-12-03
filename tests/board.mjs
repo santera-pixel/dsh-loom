@@ -12,7 +12,7 @@ const checker = createChecker()
 const { check } = checker
 
 const glSource = await readFile(new URL('../src/client/20-gl.js', import.meta.url), 'utf8')
-const gl = new Function(`${glSource}\nreturn { spherePositions, rotationMatrix, heroData, projectHero, heroSelectedIndex, heroLeader, heroSelectionMask, HERO_FIT, HERO_MAX_POINTS, HERO_MAX_EDGES }`)()
+const gl = new Function(`${glSource}\nreturn { spherePositions, rotationMatrix, heroData, projectHero, heroSelectedIndex, heroLeader, heroSelectionMask, heroWave, HERO_WAVE, HERO_FIT, HERO_MAX_POINTS, HERO_MAX_EDGES }`)()
 
 const tokenSource = await readFile(new URL('../src/client/05-tokens.js', import.meta.url), 'utf8')
 const LOOM_CSS = new Function(`${tokenSource}\nreturn LOOM_CSS`)()
@@ -262,6 +262,61 @@ const LOOM_CSS = new Function(`${tokenSource}\nreturn LOOM_CSS`)()
     return new Set(stops.map((stop) => stop.toLowerCase())).size > 1 && /var\(--(?:accent|success|warning|danger)/i.test(value)
   })
   check('no gradient runs between two accent hues', twoHue.length === 0, twoHue.join(' '))
+}
+
+// --- the shell ripples instead of breathing ------------------------------
+{
+  // A uniform scale is what the panel used to do: the whole sphere growing and
+  // shrinking at once. The wave has to be a function of position, or it is the
+  // same breathing with extra arithmetic.
+  const { heroWave, HERO_WAVE } = gl
+  const opposite = [
+    [0.577, 0.577, 0.577],
+    [-0.577, -0.577, -0.577],
+  ]
+  const at = (point, time) => heroWave(point, time).radius
+  const spread = Math.max(
+    ...Array.from({ length: 40 }, (_, step) => {
+      const time = step * 0.05
+      return Math.abs(at(opposite[0], time) - at(opposite[1], time))
+    }),
+  )
+  check('opposite points of the shell are out of phase', spread > 0.02, `max spread ${spread.toFixed(4)}`)
+
+  // The wave has to travel: a fixed shape that only scales is still breathing.
+  const sample = [0.577, 0.577, 0.577]
+  const trace = Array.from({ length: 60 }, (_, step) => at(sample, step * 0.05))
+  const turning = trace.slice(1).filter((value, index) => Math.sign(value - trace[index]) !== Math.sign(trace[index + 1] - value)).length
+  check('the ripple travels over time', turning >= 2, `${turning} direction changes in 3 s`)
+
+  // Bounded: a ripple that can push a point off the shell would break the
+  // projection the click targets use.
+  const radii = []
+  for (let step = 0; step < 200; step += 1) {
+    for (const point of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.577, 0.577, 0.577]]) radii.push(at(point, step * 0.03))
+  }
+  const low = Math.min(...radii)
+  const high = Math.max(...radii)
+  check('the ripple stays inside a legible band', low > 0.9 && high < 1.1, `${low.toFixed(3)}..${high.toFixed(3)}`)
+
+  // Reduced motion keeps the shape and cuts the travel, rather than freezing.
+  const full = Math.max(...Array.from({ length: 40 }, (_, step) => Math.abs(at(sample, step * 0.05) - 1)))
+  const calm = Math.max(...Array.from({ length: 40 }, (_, step) => Math.abs(heroWave(sample, step * 0.05, { reduced: true }).radius - 1)))
+  check('reduced motion cuts the travel but keeps the wave', calm > 0.005 && calm < full * 0.75, `${calm.toFixed(4)} vs ${full.toFixed(4)}`)
+
+  // The shader and the CPU path must agree, or the fallback draws a different
+  // sphere from the one the clicks are measured against.
+  const heroSource = await readFile(new URL('../src/client/30-hero.js', import.meta.url), 'utf8')
+  const shaderNumbers = /float primary = sin\(([\d.]+) \* \(aPos\.x \* ([\d.]+) \+ aPos\.y \* ([\d.]+) \+ aPos\.z \* ([\d.]+)\) - ([\d.]+) \* uTime \* 6\.2831853\)/.exec(heroSource)
+  check('the vertex shader carries the same wave constants', shaderNumbers !== null)
+  if (shaderNumbers) {
+    const [, lobes, x, y, z, speed] = shaderNumbers.map(Number)
+    check('shader lobes match HERO_WAVE.lobes', Math.abs(lobes - HERO_WAVE.lobes) < 1e-9, `${lobes} vs ${HERO_WAVE.lobes}`)
+    check('shader speed matches HERO_WAVE.speed', Math.abs(speed - HERO_WAVE.speed) < 1e-9, `${speed} vs ${HERO_WAVE.speed}`)
+    check('shader axis weights match the CPU path', Math.abs(x - 0.9) < 1e-9 && Math.abs(y - 0.4) < 1e-9 && Math.abs(z - 0.2) < 1e-9, `${x}/${y}/${z}`)
+  }
+  check('the Canvas2D path calls the same wave', /heroWave\(/.test(heroSource) && (heroSource.match(/heroWave\(/g) || []).length >= 2)
+  check('the shell no longer scales uniformly', !/uRot \* aPos \* uBreath;/.test(heroSource))
 }
 
 // --- the palette lives in one file ---------------------------------------

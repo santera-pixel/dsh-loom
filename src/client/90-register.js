@@ -70,6 +70,12 @@ function apply(ctx) {
     return
   }
 
+  // The OS folder dialog, when this host composes one. Optional: a host without
+  // it leaves the panel on its own listing, and the rail says so. The context is
+  // handed over rather than the service, because uiWorkspace may be composed
+  // after this panel mounts.
+  const restorePicker = setNativePicker(ctx)
+
   const registerMain = () => slots.register({ name: 'main', key: PANEL_ID }, LoomPanel)
   try {
     disposers.push(slots.inject('main', registerMain))
@@ -83,6 +89,7 @@ function apply(ctx) {
   }
 
   ctx.effect(() => () => {
+    restorePicker()
     for (const dispose of disposers.splice(0)) {
       try {
         dispose()
