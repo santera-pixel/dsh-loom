@@ -5,7 +5,7 @@
 // point, filter, move with the keyboard, go back up a breadcrumb, confirm a
 // folder, and check that the confirm is what asks the host to inspect it.
 
-import { mkdtemp, mkdir, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
@@ -94,6 +94,20 @@ try {
   skipLinkMade = false
 }
 const skipListing = skipLinkMade ? await host.internals.listDirectory(SKIP_ROOT, { storeHome: join(SKIP_ROOT, 'no-store-here') }) : null
+
+// A folder with files *and* a skipped link: the reason must still say how many
+// files are there, or the sentence reads as if the folder held nothing.
+const MIXED_ROOT = await mkdtemp(join(tmpdir(), 'loom-picker-mixed-'))
+let mixedLinkMade = false
+try {
+  await writeFile(join(MIXED_ROOT, 'a.js'), 'export const a = 1\n', 'utf8')
+  await writeFile(join(MIXED_ROOT, 'b.js'), 'export const b = 2\n', 'utf8')
+  await symlink(MIXED_ROOT, join(MIXED_ROOT, 'self'), 'junction')
+  mixedLinkMade = true
+} catch {
+  mixedLinkMade = false
+}
+const mixedListing = mixedLinkMade ? await host.internals.listDirectory(MIXED_ROOT, { storeHome: join(MIXED_ROOT, 'no-store-here') }) : null
 
 const PROJECT = {
   id: 'demo',
@@ -510,6 +524,12 @@ if (skipLinkMade && skipListing !== null) {
     JSON.stringify(skipListing.reason),
   )
 
+  if (mixedListing !== null) {
+    check('a folder with files and a skipped link still counts the files', mixedListing.reason.includes('2 files here'), JSON.stringify(mixedListing.reason))
+    check('and it still names the link', mixedListing.reason.includes('a link here points'), JSON.stringify(mixedListing.reason))
+    check('it does not claim to be empty', !mixedListing.reason.includes('empty'), JSON.stringify(mixedListing.reason))
+  }
+
   // The host counting the skip is only half the fix: the picker has to show it,
   // or a folder that looks empty stays unexplained in the UI.
   const skipChip = picker() !== null ? [...picker().querySelectorAll('.loom-picker-recent button')].find((chip) => (chip.textContent || '') === SKIP_ROOT) : undefined
@@ -535,6 +555,7 @@ root.unmount()
 for (const dispose of disposers) dispose()
 await rm(REAL_ROOT, { recursive: true, force: true })
 await rm(SKIP_ROOT, { recursive: true, force: true })
+await rm(MIXED_ROOT, { recursive: true, force: true })
 
 console.log(`picker: ${checker.passed} checks passed`)
 if (checker.failures.length > 0) {

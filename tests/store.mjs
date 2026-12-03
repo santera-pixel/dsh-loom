@@ -1,5 +1,5 @@
 // Store: crash-safe persistence, quarantine, settings clamps, graph cache.
-import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -151,6 +151,39 @@ function sampleGraph(project, name) {
   checker.equal('a healthy project is left alone', store.getProject('fine-1').status, 'idle')
   const onDisk = JSON.parse(await readFile(join(home, 'registry.json'), 'utf8'))
   checker.equal('the reconciled status is persisted', onDisk.projects['stuck-1'].status, 'error')
+}
+{
+  // The write-back must never be able to fail the load. A store that cannot be
+  // written — read-only, or held open by another process — is exactly the state
+  // a crash leaves behind, so failing here would make the repair break the
+  // plugin: `loaded` stays false and every route re-runs the failing load.
+  const home = await freshHome()
+  await mkdir(home, { recursive: true })
+  const registryFile = join(home, 'registry.json')
+  await writeFile(
+    registryFile,
+    JSON.stringify({ projects: { 'stuck-2': { id: 'stuck-2', name: 'Stuck', root: join(home, 'stuck'), status: 'indexing' } } }),
+    'utf8',
+  )
+  await chmod(registryFile, 0o444)
+  const store = new LoomStore(home)
+  let loadError
+  try {
+    await store.load()
+  } catch (error) {
+    loadError = error
+  }
+  checker.equal('a read-only registry still loads', loadError, undefined)
+  checker.equal('the read-only store is marked loaded', store.loaded, true)
+  checker.equal('the correction still applies in memory', store.getProject('stuck-2').status, 'error')
+  checker.check('recovery says the correction could not be written back', store.status().recovery.includes('could not be written back'))
+  await chmod(registryFile, 0o666)
+  const stillIndexing = JSON.parse(await readFile(registryFile, 'utf8')).projects['stuck-2'].status
+  checker.equal('the read-only file keeps its old status on disk', stillIndexing, 'indexing')
+  // Once the file is writable again, the next write persists the correction.
+  await store.persist()
+  const healed = JSON.parse(await readFile(registryFile, 'utf8')).projects['stuck-2'].status
+  checker.equal('the next successful write persists the correction', healed, 'error')
 }
 
 // --- settings -------------------------------------------------------------

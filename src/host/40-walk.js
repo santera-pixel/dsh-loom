@@ -622,9 +622,13 @@ async function listDirectory(requested, options = {}) {
   report.entries = matched.slice(0, limit)
   if (report.folders === 0) {
     // A folder holding only a skipped link is not empty, and telling the user it
-    // is sends them looking for a bug that is not there.
+    // is sends them looking for a bug that is not there. The file count still
+    // belongs in the sentence: a folder with two files and one skipped link is
+    // not "no subfolders to show" and nothing else.
+    const held = files === 0 ? '' : ` (${files} file${files === 1 ? '' : 's'} here)`
     if (skipped > 0) {
-      report.reason = `no subfolders to show; ${skipped === 1 ? 'a link here points' : `${skipped} links here point`} outside this folder or back at it`
+      const links = skipped === 1 ? 'a link here points' : `${skipped} links here point`
+      report.reason = `no subfolders to show; ${links} outside this folder or back at it${held}`
     } else {
       report.reason = files === 0
         ? 'this folder is empty'
