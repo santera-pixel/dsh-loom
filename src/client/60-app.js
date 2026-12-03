@@ -90,13 +90,32 @@ function ShortcutHelp({ onClose }) {
   )
 }
 
-function NodePeek({ projectId, nodeId, node: known, onClose }) {
+function NodePeek({ projectId, nodeId, node: known, onClose, onOpenFile }) {
   const loaded = useAsync(() => (projectId === '' || nodeId === '' ? Promise.resolve(null) : fetchSnippet(projectId, nodeId, 8)), [projectId, nodeId])
   const payload = loaded.data
   // The name and kind are already in the graph slice, so the peek is useful the
   // instant it opens; only the source body waits on the snippet route.
   const node = payload && payload.node ? payload.node : known ?? null
   const reference = node && node.qname ? node.qname : nodeId
+  const file = (payload && payload.file) || (node && node.file) || ''
+  const body = payload ? payload.text || payload.code || '' : ''
+  let state = null
+  if (loaded.loading) {
+    state = h(Loading, { title: 'Reading the source', hint: 'The snippet route reads the file the graph points at.' })
+  } else if (loaded.error) {
+    state = h(ErrorNote, null, `The source could not be read: ${loaded.error.message || loaded.error}. The file may have moved since the last index; re-index the project to refresh it.`)
+  } else if (payload === null || payload === undefined) {
+    state = h(Empty, {
+      title: 'No source for this node',
+      hint: 'The graph knows the symbol but the last run stored no file for it. Re-index the project to pick the file up.',
+    })
+  } else if (body === '') {
+    state = h(Empty, {
+      title: 'The file is empty at this line',
+      hint: file !== '' ? `${file} exists but the stored range holds no text. Open the outline to see the symbols around it.` : 'The snippet route returned no text for this reference.',
+      action: file !== '' && onOpenFile ? h(Button, { kind: 'ghost', onClick: () => onOpenFile(file) }, 'Outline the file') : null,
+    })
+  }
   return h(
     'div',
     { className: 'loom-peek' },
@@ -109,8 +128,17 @@ function NodePeek({ projectId, nodeId, node: known, onClose }) {
       h('span', { className: 'loom-spacer' }),
       h('button', { type: 'button', className: 'loom-btn is-ghost', onClick: onClose, 'aria-label': 'Close inspector' }, h(Icon, { name: 'close', size: 12 })),
     ),
-    node !== null ? h('div', { className: 'loom-mono loom-muted loom-trunc', style: { fontSize: '9.5px' } }, `${node.label} · ${node.file || '—'}`) : null,
-    payload && payload.code ? h('pre', { className: 'loom-code', style: { maxHeight: '180px' } }, payload.code) : h('div', { className: 'loom-mono loom-muted', style: { fontSize: '10px' } }, loaded.loading ? 'reading source…' : 'no source snippet'),
+    node !== null
+      ? h(
+          'div',
+          { className: 'loom-row', style: { gap: '6px' } },
+          h('span', { className: 'loom-mono loom-muted loom-trunc', style: { fontSize: '9.5px' }, title: file }, `${node.label} · ${file || 'no file'}`),
+          file !== '' ? h(CopyButton, { text: file, label: 'path', title: `Copy ${file}` }) : null,
+          h('span', { className: 'loom-spacer' }),
+          file !== '' && onOpenFile ? h(Button, { kind: 'ghost', onClick: () => onOpenFile(file) }, 'Outline') : null,
+        )
+      : null,
+    state !== null ? state : h('pre', { className: 'loom-code', style: { maxHeight: '180px' } }, body),
   )
 }
 
@@ -166,6 +194,9 @@ function Shell({ state, store }) {
   const [spin, setSpin] = React.useState(() => pref('heroSpin', true) !== false)
   const [resetToken, setResetToken] = React.useState(0)
   const [help, setHelp] = React.useState(false)
+  // A file target is what a click on a path, a package or a hotspot lands on:
+  // the dossier opens on Outline with that file already loaded.
+  const [fileTarget, setFileTarget] = React.useState('')
   const [, tick] = React.useState(0)
   const addInputId = 'loom-add-root'
 
@@ -256,6 +287,15 @@ function Shell({ state, store }) {
       writePrefs({ dossierTab: tabId })
     }
   }
+  // Every path, package and hotspot in the board lands here: the dossier opens
+  // on Outline with the file loaded, so a truncated label is never a dead end.
+  const openFile = (file) => {
+    if (typeof file !== 'string' || file === '') return
+    setFileTarget(file)
+    setDossier(true)
+    setDossierTab('outline')
+    writePrefs({ dossierTab: 'outline' })
+  }
   const chooseKind = (next) => {
     setKind(next)
     writePrefs({ heroKind: next })
@@ -291,10 +331,10 @@ function Shell({ state, store }) {
           onReset: () => setResetToken((value) => value + 1),
         }),
         h(HeroSphere, { nodes: shownNodes, edges: shownEdges, selected: selectedNode, onSelect: inspect, spin, resetToken, indexing }),
-        selectedNode !== '' ? h(NodePeek, { projectId, nodeId: selectedNode, node: focusNode, onClose: () => setSelectedNode('') }) : null,
+        selectedNode !== '' ? h(NodePeek, { projectId, nodeId: selectedNode, node: focusNode, onClose: () => setSelectedNode(''), onOpenFile: openFile }) : null,
       ),
-      h(SideColumn, { state }),
-      h(CardsRow, { state, store, onInspect: (row) => inspect(row.id), selected: selectedNode, onOpenTab: openDossier }),
+      h(SideColumn, { state, onOpenFile: openFile }),
+      h(CardsRow, { state, store, onInspect: (row) => inspect(row.id), selected: selectedNode, onOpenTab: openDossier, onOpenFile: openFile }),
     ),
     h(
       'div',
@@ -317,7 +357,7 @@ function Shell({ state, store }) {
         )
       : null,
     help ? h(ShortcutHelp, { onClose: () => setHelp(false) }) : null,
-    h(Dossier, { state, store, open: dossier, onClose: () => setDossier(false), focus: focusNode, tab: dossierTab, onTab: (next) => { setDossierTab(next); writePrefs({ dossierTab: next }) } }),
+    h(Dossier, { state, store, open: dossier, onClose: () => setDossier(false), focus: focusNode, tab: dossierTab, file: fileTarget, onOpenFile: openFile, onInspect: inspect, onTab: (next) => { setDossierTab(next); writePrefs({ dossierTab: next }) } }),
   )
 }
 

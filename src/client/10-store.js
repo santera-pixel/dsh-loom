@@ -2,6 +2,16 @@
 
 const POLL_MS = 1200
 
+/** How many recently used roots the picker keeps. */
+const RECENT_LIMIT = 6
+
+/** Read the saved recent roots, dropping anything that is not a path. */
+function savedRecentRoots() {
+  const saved = pref('recentRoots', [])
+  if (!Array.isArray(saved)) return []
+  return saved.filter((entry) => typeof entry === 'string' && entry.trim() !== '').slice(0, RECENT_LIMIT)
+}
+
 function createStore() {
   let state = {
     loading: true,
@@ -13,6 +23,7 @@ function createStore() {
     error: null,
     notice: null,
     busy: false,
+    recentRoots: savedRecentRoots(),
   }
   let disposed = false
   let pollTimer = null
@@ -174,6 +185,46 @@ function createStore() {
       } catch (error) {
         return { root, indexable: false, code: 'inspect_failed', reason: error instanceof Error ? error.message : String(error), warnings: [], languages: [] }
       }
+    },
+
+    /** One directory listing for the picker; a failure is a listing with a reason. */
+    async browse(path, query) {
+      try {
+        return await fetchDirectory(path, query)
+      } catch (error) {
+        return {
+          path: typeof path === 'string' ? path : '',
+          name: '',
+          parent: null,
+          entries: [],
+          folders: 0,
+          files: 0,
+          skipped: 0,
+          total: 0,
+          truncated: false,
+          roots: [],
+          markers: [],
+          code: error && typeof error.code === 'string' && error.code !== null ? error.code : 'list_failed',
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      }
+    },
+
+    /** Remember a root the user actually chose, newest first, without duplicates. */
+    rememberRoot(root) {
+      const value = String(root ?? '').trim()
+      if (value === '') return state.recentRoots
+      const next = [value, ...state.recentRoots.filter((entry) => entry !== value)].slice(0, RECENT_LIMIT)
+      writePrefs({ recentRoots: next })
+      set({ recentRoots: next })
+      return next
+    },
+
+    forgetRoot(root) {
+      const next = state.recentRoots.filter((entry) => entry !== root)
+      writePrefs({ recentRoots: next })
+      set({ recentRoots: next })
+      return next
     },
 
     async reindexSelected() {

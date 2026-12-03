@@ -122,14 +122,20 @@ function indexErrorCode(message) {
 async function describeRoot(store, root) {
   const report = await inspectRoot(root, store.settings)
   if (report.isDirectory !== true) return report
-  if (isInside(store.home, report.root)) {
+  // Compare the real folders, not the spellings: a junction or a UNC alias of
+  // the store is still the store.
+  const [realRoot, realHome] = await Promise.all([
+    realpath(report.root).catch(() => report.root),
+    realpath(store.home).catch(() => store.home),
+  ])
+  if (isInside(realHome, realRoot)) {
     report.indexable = false
     report.storeGuard = true
     report.code = 'store_guard'
     report.reason = 'that is Loom’s own store folder, not a project'
     return report
   }
-  if (isInside(report.root, store.home)) {
+  if (isInside(realRoot, realHome)) {
     report.indexable = false
     report.storeGuard = true
     report.code = 'store_guard'
@@ -176,6 +182,24 @@ function createLoomHandler(services) {
         const body = method === 'POST' ? await readBody(request) : null
         const requested = method === 'POST' && body !== null && typeof body === 'object' ? body.root ?? body.path ?? '' : fromQuery
         sendJson(response, 200, await describeRoot(store, requested))
+        return
+      }
+
+      // The picker's one read: the folders inside a directory. It is a GET
+      // because it changes nothing, but it is still refused cross-site: a
+      // foreign page must not be able to enumerate this machine's folders.
+      if (method === 'GET' && suffix === '/fs/list') {
+        if (crossSiteRefused(request)) {
+          sendError(response, 403, 'cross-site request refused', 'cross_site_refused')
+          return
+        }
+        const requested = url.searchParams.get('path') ?? url.searchParams.get('root') ?? ''
+        const listing = await listDirectory(requested, {
+          query: url.searchParams.get('q') ?? '',
+          limit: url.searchParams.get('limit') ?? undefined,
+          storeHome: store.home,
+        })
+        sendJson(response, 200, listing)
         return
       }
 

@@ -25,6 +25,7 @@ const SCENES = [
   { label: 'board-selected', query: 'scene=select', budgetMs: 12000, width: 1440, height: 900 },
   { label: 'board-dossier', query: 'scene=dossier', budgetMs: 12000, width: 1440, height: 900 },
   { label: 'board-traces', query: 'scene=traces', budgetMs: 12000, width: 1440, height: 900 },
+  { label: 'board-picker', query: 'scene=picker', budgetMs: 12000, width: 1440, height: 900 },
   // The capture's project answers like a run in flight, so this frame is the
   // real collapse path, not a posed one.
   { label: 'board-indexing', query: 'indexing=1', budgetMs: 12000, width: 1440, height: 900 },

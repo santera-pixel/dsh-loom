@@ -4,6 +4,65 @@ All notable changes to Loom are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-03
+
+Every surface you touch now does something, the neon is gone, and a project is
+picked from a folder list instead of pasted in. The robustness pass behind it
+found a guard bypass, an out-of-memory index and a stale-status bug.
+
+### Added
+
+- **Folder picker.** `GET /fs/list` lists directories from the host (the browser
+  cannot hand back an absolute path, so the listing has to be server-side), with
+  breadcrumbs, arrows/Home/End/Enter, recent roots, a server-side filter and a
+  "use this folder" confirm that runs the preview before Index. Hidden folders
+  sort last so `src`, `docs` and `tests` are not pushed past the fold.
+- **Click-through everywhere.** Top files, health paths, architecture
+  packages/routes/hotspots, outline symbols, trace hops and terminal results are
+  buttons that open the file, the symbol or the inspector. Copy buttons on the
+  project root, snippet source, outline path, peek path, cypher query and
+  terminal result.
+- **A Traces panel** in the dossier (sixth tab, `6`) that records an observed
+  call list through `ingest_traces` and reports unresolved endpoints.
+- **`.gitignore` is honoured** by the walker, root and nested, with a
+  `respectGitignore` setting and a documented supported subset. Loom's own graph
+  no longer indexes its generated `docs/preview/react.js`.
+- **`tests/walk.mjs`, `tests/picker.mjs`, `tests/affordances.mjs`,
+  `tests/robustness-1.6.mjs`** — four suites, ~290 checks, all driving the built
+  bundle.
+
+### Changed
+
+- **New palette** derived from measured developer tools (Linear, Vercel Geist,
+  GitHub, JetBrains, Warp, Raycast, Zed, Sentry) in
+  `docs/research/palette-1.6.md`: two radial washes, the gradient wordmark, every
+  coloured shadow and all six Tailwind defaults are gone. Node kinds are
+  re-derived and re-coloured, and hue separation (not contrast between hues) is
+  what the suite guards.
+- The extractor stage refuses to read a file above `EXTRACT_MAX_BYTES` (8 MB)
+  instead of loading it whole, so a repository with a vendored 100 MB `parser.c`
+  indexes instead of dying at 4 GB.
+- The panel header version now reads `package.json` instead of a hardcoded
+  fallback that had drifted to 1.0.1.
+
+### Fixed
+
+- **Store guard bypassed by a UNC alias** — `\\localhost\C$\…`, `\\?\UNC\…` and
+  `\\127.0.0.1\C$\…` all named the store and were accepted. `isInside` now folds
+  the Windows spellings onto one canonical form before comparing.
+- **OOM on a real large repository** — `D:\Pi-Project` died after 246 s at the
+  persisted 50 MB cap. With the read cap it indexes at the default heap: 6,494
+  files, 69,767 nodes, 198,444 edges, 20 s, 992 MB peak RSS.
+- **A crashed run left a permanent "indexing" card** — `load()` now reconciles
+  `status:"indexing"` rows to `error` and says so in the recovery banner.
+- A self-junction was offered as a folder, and a folder holding only a skipped
+  link claimed to be empty.
+- The picker painted cyan focus rings and a 9 px chip after the palette landed;
+  `.loom-btn` had no focus rule at all and `.loom-form` was used but never
+  defined.
+- `--ink-4` and the accent fell under 4.5:1 on the two raised surfaces, so no
+  text may sit on them now, and the chip hover uses `--bg-3`.
+
 ## [1.5.0] - 2026-11-12
 
 Indexing accepts the folders people actually have, hostile trees are reported

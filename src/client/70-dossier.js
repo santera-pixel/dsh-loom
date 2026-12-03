@@ -15,7 +15,7 @@ const DOSSIER_TABS = [
 
 const SCHEMA_QUERY = 'MATCH (n) RETURN n.label AS label, count(*) AS nodes ORDER BY nodes DESC LIMIT 12'
 
-function TracePanel({ projectId, defaultFrom }) {
+function TracePanel({ projectId, defaultFrom, onInspect }) {
   // Uncontrolled on purpose: the drawer is a query console, and reading the
   // field at submit keeps the panel usable even when a host injects text
   // without firing React's change event (automation, paste helpers).
@@ -53,26 +53,34 @@ function TracePanel({ projectId, defaultFrom }) {
         defaultValue: defaultFrom || '',
         key: `from:${defaultFrom || ''}`,
         ref: fromRef,
+        'aria-label': 'From symbol',
         onKeyDown: (event) => { if (event.key === 'Enter') submit() },
       }),
       h('input', {
         className: 'loom-input',
         placeholder: 'To symbol (optional)',
         ref: toRef,
+        'aria-label': 'To symbol, optional',
         onKeyDown: (event) => { if (event.key === 'Enter') submit() },
       }),
       h(
         'select',
-        { className: 'loom-select', ref: directionRef, defaultValue: 'out' },
+        { className: 'loom-select', ref: directionRef, defaultValue: 'out', 'aria-label': 'Direction' },
         h('option', { value: 'out' }, 'outgoing'),
         h('option', { value: 'in' }, 'incoming'),
         h('option', { value: 'both' }, 'both'),
       ),
       h(Button, { kind: 'primary', icon: 'route', onClick: submit }, 'Trace'),
     ),
-    loaded.loading && sent !== null ? h('span', { className: 'loom-mono loom-muted' }, 'walking the graph…') : null,
-    payload && payload.error ? h(ErrorNote, null, payload.error) : null,
-    payload !== null && payload !== undefined && paths.length === 0 && !loaded.loading ? h(Empty, { title: 'No path', hint: 'Try a name the graph knows, or switch direction.' }) : null,
+    loaded.loading && sent !== null ? h(Loading, { title: 'Walking the graph', hint: `Looking for a call path from ${sent.from}.` }) : null,
+    loaded.error ? h(ErrorNote, null, `The trace could not run: ${loaded.error.message || loaded.error}. Check that the project is still indexed, then trace again.`) : null,
+    payload && payload.error ? h(ErrorNote, null, `${payload.error}. Name a symbol the graph knows, or clear the field and pick one from the outline.`) : null,
+    payload !== null && payload !== undefined && paths.length === 0 && !loaded.loading && !loaded.error
+      ? h(Empty, {
+          title: 'No path',
+          hint: `Nothing calls or is called along that route from ${sent !== null ? sent.from : 'that symbol'}. Try the other direction, or a name the graph knows.`,
+        })
+      : null,
     h(
       'div',
       { className: 'loom-list' },
@@ -88,7 +96,9 @@ function TracePanel({ projectId, defaultFrom }) {
                 React.Fragment,
                 { key: `${step}-${node.id}` },
                 step > 0 ? h('span', { className: 'loom-arrow' }, '→') : null,
-                h('span', { className: 'loom-mono loom-trunc', style: { fontSize: '10.5px' } }, node.name),
+                onInspect && node.id
+                  ? h(Link, { onClick: () => onInspect(node.id), title: `${node.id}${node.file ? ` · ${node.file}` : ''}`, label: `Inspect ${node.name}` }, node.name)
+                  : h('span', { className: 'loom-mono loom-trunc', style: { fontSize: '10.5px' } }, node.name),
               ),
             ),
           ),
@@ -99,13 +109,20 @@ function TracePanel({ projectId, defaultFrom }) {
   )
 }
 
-function OutlinePanel({ projectId }) {
+function OutlinePanel({ projectId, file, onInspect }) {
   const fileRef = React.useRef(null)
-  const [sent, setSent] = React.useState('')
-  const loaded = useAsync(() => (sent === '' || projectId === '' ? Promise.resolve(null) : fetchOutline(projectId, sent)), [projectId, sent])
+  // A click on a path elsewhere in the board arrives as `file`. It seeds the
+  // field once; after that the field is the reader's, so typing another path
+  // still works.
+  const [sent, setSent] = React.useState(typeof file === 'string' ? file : '')
+  React.useEffect(() => {
+    if (typeof file === 'string' && file !== '') setSent(file)
+  }, [file])
+  const target = sent
+  const loaded = useAsync(() => (target === '' || projectId === '' ? Promise.resolve(null) : fetchOutline(projectId, target)), [projectId, target])
   const submit = () => {
-    const file = fileRef.current !== null ? String(fileRef.current.value).trim() : ''
-    if (file !== '') setSent(file)
+    const next = fileRef.current !== null ? String(fileRef.current.value).trim() : ''
+    if (next !== '') setSent(next)
   }
   const payload = loaded.data
   const symbols = payload && Array.isArray(payload.symbols) ? payload.symbols : []
@@ -116,19 +133,45 @@ function OutlinePanel({ projectId }) {
     h(
       'div',
       { className: 'loom-form' },
-      h('input', { className: 'loom-input', placeholder: 'src/host/20-graph.js', ref: fileRef, onKeyDown: (event) => { if (event.key === 'Enter') submit() } }),
+      h('input', {
+        className: 'loom-input',
+        placeholder: 'src/host/20-graph.js',
+        ref: fileRef,
+        defaultValue: target,
+        key: `file:${target}`,
+        'aria-label': 'File to outline',
+        onKeyDown: (event) => { if (event.key === 'Enter') submit() },
+      }),
       h(Button, { kind: 'primary', icon: 'tree', onClick: submit }, 'Outline'),
     ),
-    payload && payload.file ? h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, `${payload.file} · ${payload.total} symbol(s)`) : null,
-    loaded.loading && sent !== '' ? h('span', { className: 'loom-mono loom-muted' }, 'reading the file…') : null,
-    payload !== null && payload !== undefined && symbols.length === 0 && !loaded.loading ? h(Empty, { title: 'Nothing outlined', hint: 'Use a repository-relative path.' }) : null,
+    payload && payload.file
+      ? h(
+          'div',
+          { className: 'loom-row', style: { gap: '6px' } },
+          h('span', { className: 'loom-mono loom-muted loom-trunc', style: { fontSize: '9.5px' }, title: payload.file }, `${payload.file} · ${payload.total} symbol(s)`),
+          h(CopyButton, { text: payload.file, label: 'path', title: `Copy ${payload.file}` }),
+        )
+      : null,
+    loaded.loading && target !== '' ? h(Loading, { title: 'Reading the file', hint: `Outlining ${target} from the stored graph.` }) : null,
+    loaded.error ? h(ErrorNote, null, `The outline could not be read: ${loaded.error.message || loaded.error}. Re-index the project, then outline the file again.`) : null,
+    payload !== null && payload !== undefined && symbols.length === 0 && !loaded.loading && !loaded.error
+      ? h(Empty, {
+          title: 'Nothing outlined',
+          hint: `No symbols were stored for ${target}. Use a repository-relative path, or re-index if the file is new.`,
+        })
+      : null,
     h(
       'div',
       { className: 'loom-list' },
       symbols.map((symbol) =>
         h(
           Row,
-          { key: symbol.id || `${symbol.name}-${symbol.line}` },
+          {
+            key: symbol.id || `${symbol.name}-${symbol.line}`,
+            title: `${symbol.id || symbol.name}${symbol.line ? ` · line ${symbol.line}` : ''}${symbol.signature ? ` · ${symbol.signature}` : ''}`,
+            label: `Inspect ${symbol.name}`,
+            onClick: onInspect && symbol.id ? () => onInspect(symbol.id) : undefined,
+          },
           h('i', { className: 'loom-kind', style: { '--accent': kindColour(symbol.label) } }, (symbol.label || '?')[0]),
           h(
             'div',
@@ -160,15 +203,19 @@ function SchemaPanel({ projectId }) {
   return h(
     'div',
     { className: 'loom-col' },
-    h('textarea', { className: 'loom-input loom-cypher', spellCheck: false, value: query, onChange: (event) => setQuery(event.target.value) }),
+    h('textarea', { className: 'loom-input loom-cypher', spellCheck: false, value: query, onChange: (event) => setQuery(event.target.value), 'aria-label': 'Cypher query' }),
     h(
       'div',
       { className: 'loom-row' },
       h(Dot, { tone: loaded.error ? 'bad' : 'cool' }),
-      h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, loaded.error ? String(loaded.error.message || loaded.error) : payload ? `${payload.rowCount} row(s) of ${payload.matched} matched` : 'read-only Cypher'),
+      h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, loaded.error ? 'the query was rejected' : payload ? `${payload.rowCount} row(s) of ${payload.matched} matched` : 'read-only Cypher'),
       h('span', { className: 'loom-spacer' }),
+      h(CopyButton, { text: query, label: 'query', title: 'Copy this query' }),
       h(Button, { kind: 'primary', icon: 'play', disabled: query.trim() === '', onClick: () => setSent(query.trim()) }, 'Run'),
     ),
+    loaded.error
+      ? h(ErrorNote, null, `The query was rejected: ${loaded.error.message || loaded.error}. Only MATCH, WHERE, RETURN, ORDER BY, SKIP and LIMIT are accepted; edit the query and run it again.`)
+      : null,
     columns.length > 0
       ? h(
           'table',
@@ -177,7 +224,10 @@ function SchemaPanel({ projectId }) {
           h('tbody', null, rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column }, rowText(row, column)))))),
         )
       : null,
-    loaded.loading && sent !== '' ? h('span', { className: 'loom-mono loom-muted' }, 'querying…') : null,
+    loaded.loading && sent !== '' ? h(Loading, { title: 'Running the query', hint: 'The graph answers from the stored index, read-only.' }) : null,
+    payload !== null && payload !== undefined && columns.length === 0 && !loaded.loading && !loaded.error
+      ? h(Empty, { title: 'No rows', hint: 'The query ran and matched nothing. Loosen the WHERE clause, or check the label names in the graph card.' })
+      : null,
     payload && payload.truncated ? h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9.5px' } }, 'truncated at the row cap') : null,
   )
 }
@@ -188,7 +238,11 @@ function SettingsPanel({ state, store }) {
   const settings = draft !== null ? draft : loaded.data ? loaded.data.settings : null
 
   if (settings === null) {
-    return h('div', { className: 'loom-col' }, h('span', { className: 'loom-mono loom-muted' }, loaded.loading ? 'reading settings…' : 'settings unavailable'))
+    if (loaded.loading) return h(Loading, { title: 'Reading settings', hint: 'The store holds the caps every new index run uses.' })
+    if (loaded.error) {
+      return h(ErrorNote, null, `Settings could not be read: ${loaded.error.message || loaded.error}. The store may be locked by another process; reopen the dossier to retry.`)
+    }
+    return h(Empty, { title: 'No settings in the store', hint: 'The store answered but carried no settings block. Re-read the store with r, then open this tab again.' })
   }
   const numbers = [
     ['maxFiles', 'Max files'],
@@ -340,7 +394,7 @@ function TracesPanel({ projectId }) {
   )
 }
 
-function Dossier({ state, store, open, onClose, focus, tab, onTab }) {
+function Dossier({ state, store, open, onClose, focus, tab, file, onOpenFile, onInspect, onTab }) {
   const detail = state.detail
   const projectId = detail && detail.project ? detail.project.id : ''
   const defaultFrom = focus !== null && focus !== undefined && typeof focus.qname === 'string' ? focus.qname : ''
@@ -418,8 +472,8 @@ function Dossier({ state, store, open, onClose, focus, tab, onTab }) {
         'div',
         { className: 'loom-drawer-body' },
         projectId === '' ? h(Empty, { title: 'No project', hint: 'Select or index a repository first.' }) : null,
-        projectId !== '' && active.id === 'trace' ? h(TracePanel, { projectId, defaultFrom }) : null,
-        projectId !== '' && active.id === 'outline' ? h(OutlinePanel, { projectId }) : null,
+        projectId !== '' && active.id === 'trace' ? h(TracePanel, { projectId, defaultFrom, onInspect }) : null,
+        projectId !== '' && active.id === 'outline' ? h(OutlinePanel, { projectId, file, onInspect }) : null,
         projectId !== '' && active.id === 'schema' ? h(SchemaPanel, { projectId }) : null,
         projectId !== '' && active.id === 'adr' ? h(AdrPanel, { projectId }) : null,
         active.id === 'settings' ? h(SettingsPanel, { state, store }) : null,

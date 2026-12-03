@@ -3,8 +3,11 @@
 // Deliberately dependency-free: hashing, path normalisation, glob matching,
 // atomic JSON writes and a bounded worker pool.
 
-/** Fallback product version; apply() prefers the package.json beside lib/. */
-const LOOM_FALLBACK_VERSION = '1.0.1'
+/** Fallback product version, used only when package.json cannot be read. */
+const LOOM_FALLBACK_VERSION = '1.6.0'
+
+/** Resolved once from package.json; '' means "not read yet". */
+let PACKAGE_VERSION = ''
 
 /** Milliseconds since epoch, the one clock the store and the UI agree on. */
 function nowMs() {
@@ -249,13 +252,56 @@ function serialQueue() {
 
 /** Version banner used by /status and the panel footer. */
 function productVersion() {
-  return process.env.DSH_LOOM_VERSION || LOOM_FALLBACK_VERSION
+  if (process.env.DSH_LOOM_VERSION) return process.env.DSH_LOOM_VERSION
+  // The fallback is a constant, so it drifts the moment package.json is bumped.
+  // Read the real one once, from the package root beside lib/.
+  if (PACKAGE_VERSION === '') {
+    try {
+      const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+      PACKAGE_VERSION = typeof manifest.version === 'string' && manifest.version !== '' ? manifest.version : LOOM_FALLBACK_VERSION
+    } catch {
+      PACKAGE_VERSION = LOOM_FALLBACK_VERSION
+    }
+  }
+  return PACKAGE_VERSION
+}
+
+/**
+ * Fold the Windows spellings of one folder onto a single form, keeping case.
+ *
+ * `resolve()` alone is not enough on Windows. The same directory answers to
+ * `C:\x`, `\\?\C:\x`, `\\localhost\C$\x`, `\\127.0.0.1\C$\x` and
+ * `\\?\UNC\localhost\C$\x`, and `realpath()` hands a UNC path back unchanged —
+ * so a prefix test against `C:\x` misses every alias, which is how the store
+ * guard was defeated. This maps the local-machine UNC forms back onto the drive
+ * letter. Case is preserved so the result is still fit to show a user.
+ */
+function foldPath(value) {
+  let text = resolve(String(value ?? ''))
+  if (text.startsWith('\\\\?\\UNC\\')) text = `\\\\${text.slice(8)}`
+  else if (text.startsWith('\\\\?\\')) text = text.slice(4)
+  if (text.startsWith('\\\\')) {
+    const parts = text.slice(2).split(sep)
+    const host = (parts[0] ?? '').toLowerCase()
+    const share = parts[1] ?? ''
+    const local = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '.'
+    if (local && /^[a-z]\$$/i.test(share)) {
+      text = `${share.slice(0, 1).toUpperCase()}:${sep}${parts.slice(2).join(sep)}`
+    }
+  }
+  return text
+}
+
+/** Identity form of a path: folded, and lowercased where the filesystem is. */
+function canonicalPath(value) {
+  const text = foldPath(value)
+  return process.platform === 'win32' ? text.toLowerCase() : text
 }
 
 /** Is this path inside that directory (both absolute)? */
 function isInside(parent, child) {
-  const from = resolve(parent)
-  const to = resolve(child)
+  const from = canonicalPath(parent)
+  const to = canonicalPath(child)
   if (from === to) return true
   return to.startsWith(from.endsWith(sep) ? from : `${from}${sep}`)
 }

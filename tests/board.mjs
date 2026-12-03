@@ -5,7 +5,7 @@
 // shader's fit constant, and the payload caps itself. The stylesheet is checked
 // for the promises the design makes (reduced motion, no layout-animating
 // transitions, no external imports), and the bundle for one stylesheet only.
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createChecker } from './harness.mjs'
 
 const checker = createChecker()
@@ -167,6 +167,120 @@ const LOOM_CSS = new Function(`${tokenSource}\nreturn LOOM_CSS`)()
   check('every ink and accent clears 4.5:1 on the board surface', failing.length === 0, failing.map((entry) => `${entry.name}=${entry.ratio.toFixed(2)}`).join(' '))
   check('metadata ink is the quietest text that still passes', ratio(inks['ink-3'], panel) >= 4.5 && ratio(inks['ink-3'], panel) < ratio(inks['ink-2'], panel))
   check('the three ink steps are distinct', new Set(Object.values(inks)).size === 3)
+
+  // Text sits on `bg-0`…`bg-3`; `bg-4` and `bg-5` are a hover wash and a
+  // scrollbar thumb, and on those two the accent and `ink-4` fall to 4.38 and
+  // 3.83. So the rule is not "every surface is legible" — it is "no surface
+  // that carries text is above bg-3", which is what this checks.
+  const surfaces = {}
+  for (const name of ['bg-0', 'bg-1', 'bg-2', 'bg-3', 'bg-4', 'bg-5']) {
+    const match = new RegExp(`--${name}:(#[0-9a-f]{6})`, 'i').exec(LOOM_CSS)
+    if (match !== null) surfaces[name] = match[1]
+  }
+  const textSurfaces = ['bg-0', 'bg-1', 'bg-2', 'bg-3']
+  const dimOnText = []
+  for (const surface of textSurfaces) {
+    for (const [name, colour] of Object.entries({ ...inks, ...accents })) {
+      const value = ratio(colour, surfaces[surface])
+      if (value < 4.5) dimOnText.push(`${name} on ${surface}=${value.toFixed(2)}`)
+    }
+  }
+  check('every ink and accent clears 4.5:1 on every surface that carries text', dimOnText.length === 0, dimOnText.join(' '))
+  const raisedText = /background:\s*var\(--bg-[45]\)[^}]*color:\s*var\(--(?:ink|accent|danger|success|warning)/.test(LOOM_CSS)
+  check('no rule puts text on the two raised surfaces', !raisedText)
+
+  // Fills are the one place a saturated colour sits behind text, so the label
+  // on them is white and the pair is what has to clear 4.5:1 — not the fill
+  // against the panel, which is deliberately below it.
+  const fills = new Function(`${tokenSource}\nreturn FILLS`)()
+  const white = '#ffffff'
+  const weakFills = Object.entries(fills)
+    .map(([name, colour]) => ({ name, ratio: ratio(white, colour) }))
+    .filter((entry) => entry.ratio < 4.5)
+  check('white on every fill clears 4.5:1', weakFills.length === 0, weakFills.map((entry) => `${entry.name}=${entry.ratio.toFixed(2)}`).join(' '))
+  check('a fill is never also a text step', Object.values(fills).every((colour) => !Object.values(accents).includes(colour)))
+
+  // Node kinds: each one is legible on the panel, and the set is small enough
+  // that a reader can hold it. Colour is reinforcement, so the count matters
+  // more than the hue spread.
+  const kinds = new Function(`${tokenSource}\nreturn KINDS`)()
+  const kindValues = [...new Set(Object.values(kinds))]
+  const dimKinds = kindValues.filter((colour) => ratio(colour, panel) < 4.5)
+  check('every node kind clears 4.5:1 on the panel', dimKinds.length === 0, dimKinds.join(' '))
+  check('the kind palette stays at seven or fewer hues', kindValues.length <= 7, `hues=${kindValues.length}`)
+  check('every kind label maps to a colour', ['Function', 'Method', 'Interface', 'Type', 'Module', 'Class', 'Route', 'File', 'Folder', 'Variable'].every((label) => typeof kinds[label] === 'string'))
+  check('the unclassified step is the neutral ink', kinds.Variable === inks['ink-3'])
+
+  // Contrast ratio between two hues is not a distinguishability measure: two
+  // colours can share a luminance and still read apart, and two can differ in
+  // luminance while reading as the same hue. Hue separation is the honest test,
+  // and the neutral step is excluded because it is meant to read as "no kind".
+  const hueOf = (hex) => {
+    const channel = (offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+    const r = channel(1)
+    const g = channel(3)
+    const b = channel(5)
+    const max = Math.max(r, g, b)
+    const min = Math.min(r, g, b)
+    const delta = max - min
+    if (delta === 0) return 0
+    let hue = max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4
+    hue *= 60
+    return hue < 0 ? hue + 360 : hue
+  }
+  const chromatic = kindValues.filter((colour) => colour !== kinds.Variable)
+  let closest = { gap: 360, pair: '' }
+  for (let left = 0; left < chromatic.length; left += 1) {
+    for (let right = left + 1; right < chromatic.length; right += 1) {
+      const raw = Math.abs(hueOf(chromatic[left]) - hueOf(chromatic[right]))
+      const gap = Math.min(raw, 360 - raw)
+      if (gap < closest.gap) closest = { gap, pair: `${chromatic[left]}/${chromatic[right]}` }
+    }
+  }
+  check('chromatic kinds sit at least 30 degrees apart in hue', closest.gap >= 30, `${closest.gap.toFixed(1)} deg ${closest.pair}`)
+
+  // The legacy token names are aliases onto the new palette, so a part that
+  // still says var(--cyan) resolves to the accent instead of to nothing.
+  const aliases = ['--magenta', '--cyan', '--violet', '--green', '--amber', '--lime', '--red', '--mint']
+  const unresolved = aliases.filter((name) => !new RegExp(`${name}:var\\(--`).test(LOOM_CSS))
+  check('every legacy colour name resolves to a new token', unresolved.length === 0, unresolved.join(' '))
+}
+
+// --- no glow, no two-hue gradient ----------------------------------------
+{
+  // The rule from the design notes: a shadow may only be black (elevation),
+  // never a colour (glow), and a gradient may only move lightness inside one
+  // hue. These two checks are what stop the neon look from creeping back.
+  const colouredShadow = /box-shadow:[^;}]*?(?:rgba\((?!0,0,0|3,4,7|7,8,10)[^)]*\)|var\(--(?:accent|accent-hi|success|warning|danger|magenta|cyan|violet|green|amber|lime|red)\))/i
+  check('no shadow carries a colour', !colouredShadow.test(LOOM_CSS), (colouredShadow.exec(LOOM_CSS) || [''])[0])
+  check('no text-shadow anywhere', !/text-shadow/i.test(LOOM_CSS))
+  check('no drop-shadow filter anywhere', !/drop-shadow/i.test(LOOM_CSS))
+  check('no radial gradient anywhere', !/radial-gradient/i.test(LOOM_CSS))
+  const gradients = LOOM_CSS.match(/linear-gradient\([^)]*\)/gi) || []
+  const twoHue = gradients.filter((value) => {
+    const stops = value.match(/#[0-9a-f]{6}|var\(--[a-z0-9-]+\)/gi) || []
+    return new Set(stops.map((stop) => stop.toLowerCase())).size > 1 && /var\(--(?:accent|success|warning|danger)/i.test(value)
+  })
+  check('no gradient runs between two accent hues', twoHue.length === 0, twoHue.join(' '))
+}
+
+// --- the palette lives in one file ---------------------------------------
+{
+  // A token file with literals still scattered through the components is not a
+  // palette: it is the same "new grey per element" habit with a nicer name. The
+  // only hex allowed outside 05-tokens.js is pure white, which is the label on a
+  // fill and is not a palette step.
+  const clientDir = new URL('../src/client/', import.meta.url)
+  const files = (await readdir(clientDir)).filter((name) => name.endsWith('.js') && name !== '05-tokens.js')
+  const strays = []
+  for (const name of files) {
+    const source = await readFile(new URL(name, clientDir), 'utf8')
+    for (const match of source.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
+      if (match[0].toLowerCase() === '#ffffff' || match[0].toLowerCase() === '#fff') continue
+      strays.push(`${name}:${match[0]}`)
+    }
+  }
+  check('no colour literal outside the token file', strays.length === 0, strays.join(' '))
 }
 
 // --- the bundle ships one sheet -----------------------------------------

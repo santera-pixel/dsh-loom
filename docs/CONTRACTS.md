@@ -145,6 +145,13 @@ Helpers available in `85-routes.js`: `sendJson(response, status, payload)`,
 Routes that change state are POST only; reads are idempotent GETs. Anything
 heavy must go through `loadGraphCached` so a polling panel reuses one graph.
 
+The read surfaces a hostile caller can reach without a project: `GET /health`,
+`GET /status`, `GET /projects`, `GET /fs/list?path=&q=&limit=` (the picker) and
+`POST /projects/inspect` (the preview gate). `fs/list` is the only route that
+touches arbitrary paths, so it carries the whole guard chain — relative,
+missing, not-a-directory, NUL, over-long, the store, and a link whose target
+leaves the listed folder or resolves back to it.
+
 ## 6. Client
 
 - `const React = require('react'); const h = React.createElement`, no JSX.
@@ -155,6 +162,14 @@ heavy must go through `loadGraphCached` so a polling panel reuses one graph.
   without adding them to **both** `locale/en.json` and `locale/zh.json`.
 - Slot registration is exactly two calls (panel + sidebar entry), disposed in
   one `ctx.effect`.
+- Anything that names a symbol, file, package or project is a button that lands
+  somewhere: a top file opens the dossier Outline on that file, a package opens
+  its first file, a trace hop opens the inspector. `openFile(file)` on the store
+  is the shell's one entry point for that, threaded down to the cards.
+- The picker (`src/client/45-picker.js`) never asks the browser for a folder:
+  `showDirectoryPicker()` cannot return an absolute path, so browsing is a
+  host-side listing (`GET /fs/list`) with breadcrumbs, a debounced server-side
+  filter, and `POST /projects/inspect` on confirm.
 
 ## 7. Colour
 
@@ -163,10 +178,15 @@ The board ships its own dark instrument palette, declared once in
 
 | token | value | use |
 | --- | --- | --- |
-| `--ink` / `--ink-2` / `--ink-3` | #e8edf5 / #98a2b3 / #78828f | primary, secondary, metadata |
-| `--panel` / `--panel-2` / `--raise` | #0b0d12 / #0e1118 / #12151d | surfaces |
-| `--line` / `--line-2` | 9% / 16% of ink | hairlines |
-| `ACCENTS` | magenta, cyan, violet, green, amber, lime, red | one per channel, fixed by meaning |
+| `--ink` / `--ink-2` / `--ink-3` / `--ink-4` | #e8ebef / #a8b0ba / #8b939e / #7c848f | primary, secondary, metadata, placeholder |
+| `--bg-0` … `--bg-5` | #07080a / #0b0d12 / #0f1114 / #14171b / #1a1f26 / #232a33 | field, panel, head, raised row, hover fill, scrollbar |
+| `--line` / `--line-2` / `--line-3` | #1a1f26 / #2e3641 / #5a6573 | hairline, control border, the only state-bearing border |
+| `ACCENTS` | accent #7170FF, accent-hi #828fff, success #46A758, warning #FFB224, danger #E5484D | text steps, each ≥4.5:1 on `--bg-1` |
+| `FILLS` | accent #5E6AD2, success #08872B, warning #A06100, danger #AE0B29 | button fills, white label on them |
+
+`KINDS` maps the seven node kinds onto that palette; hue separation (≥30°) is
+what `tests/board.mjs` guards, because a contrast ratio between two hues says
+nothing about whether a reader can tell them apart.
 
 The page background still starts from the host's `--dsw-alias-bg-base`, so the
 board sits inside the shell, but **the board is dark-only**: a light host theme
@@ -174,10 +194,14 @@ gets a dark panel inside a light shell. That is the deliberate cost of the
 instrument look and replaces the earlier host-token-only rule, which belonged to
 the tab UI.
 
-Contrast is measured, not assumed: every ink and accent clears **4.5:1** on every
-surface (ink 16.5:1, ink-2 7.5:1, ink-3 4.7:1 at worst, accents 5.3–12.9:1).
-`tests/board.mjs` parses the palette out of the stylesheet and fails if a colour
-drops below the floor or if the three ink steps stop being distinct.
+Contrast is measured, not assumed. Every ink and accent clears **4.5:1** on every
+surface that carries text — `--bg-0` through `--bg-3`. `--bg-4` and `--bg-5` are
+a hover wash and a scrollbar thumb and carry no text: on `--bg-4` the accent is
+4.31 and `--ink-4` 4.38, which is why the rule is "no surface that carries text is
+above `--bg-3`", not "every surface is legible". `tests/board.mjs` parses the
+palette out of the stylesheet and fails if a text colour drops below the floor on
+a text surface, if the three ink steps stop being distinct, or if a rule puts text
+on the two raised surfaces.
 
 ## 8. Tests
 
@@ -286,3 +310,72 @@ project, the dossier tab, the sphere filter and the spin toggle. It is never a
 source of truth: the store remains authoritative for projects, and a missing,
 corrupt or unwritable key just means the board opens with defaults. No panel
 state that the host owns (settings, index runs, graph data) may be cached there.
+
+## 11. What the walker reads, and what `.gitignore` means here
+
+The walker (`src/host/40-walk.js`) decides which paths become graph nodes. It
+applies four filters in this order, and the first one that matches wins:
+
+1. `ALWAYS_SKIP_DIRECTORIES` / `ALWAYS_SKIP_FILES` — hardcoded names such as
+   `node_modules`, `.git`, `dist`, `coverage`, lockfiles. Not configurable.
+2. Hidden entries, unless `includeHidden` is on.
+3. `settings.excludes` — the user's glob list, compiled by `compileGlobs`.
+4. `.gitignore`, when `respectGitignore` is on (the default).
+
+### The supported subset
+
+`src/host/41-gitignore.js` implements the part of gitignore that repositories
+actually use. It is **not** full gitignore semantics, and the difference is
+documented here rather than discovered later:
+
+| Form | Supported | Example |
+|---|---|---|
+| Blank lines and `#` comments | yes | |
+| Bare name, any depth | yes | `generated.js` |
+| Trailing `/` — directory only | yes | `build/` |
+| Leading `/` — anchored to the `.gitignore`'s folder | yes | `/vendor` |
+| A slash anywhere — anchored | yes | `src/gen` |
+| `*` — within one path segment | yes | `src/*.js` |
+| `?` — one character | yes | `file?.js` |
+| `**` — across segments | yes | `**/fixtures/**` |
+| `[abc]`, `[!abc]` — character classes | yes | `file[0-9].js` |
+| `!pattern` — re-include | yes | `!keep.log` |
+| Last matching rule wins | yes | |
+| Nested `.gitignore` files, scoped to their folder | yes | |
+| Escaped `\#`, `\!`, trailing-space handling | partial | leading `\` is stripped |
+| `**` inside a character class, `[[:alpha:]]` | no | treated literally |
+| `.git/info/exclude`, global `core.excludesFile` | no | only `.gitignore` files |
+| Case-insensitive filesystems | no | matching is case-sensitive |
+
+Two consequences worth stating plainly:
+
+- **An ignored folder is not descended into**, so a negation cannot resurrect a
+  file inside it (`build/` + `!build/keep.js` still skips `build/keep.js`).
+  This matches git, and it is why the walker checks directories before files.
+- **A malformed pattern is inert, not fatal.** A rule that cannot compile is
+  dropped; the walk continues. A `.gitignore` larger than 256 KB is ignored
+  entirely, and at most 200 `.gitignore` files are read per walk.
+
+### It is visible, not silent
+
+A skip that nobody can see is the bug this feature exists to fix, so the count
+travels with the run:
+
+- `walkRepository` returns `gitignore: { files, rules, skipped, patterns }` and
+  pushes one `skipped` entry per ignored path with the reason
+  `gitignored: <pattern>` (capped at 200 records).
+- The index run report carries `skippedGitignored`, `gitignoreFiles`,
+  `gitignoreRules` and `gitignorePatterns`; `buildRunWarnings` turns a non-zero
+  count into a warning naming the patterns, and the `index_repository` tool
+  prints `(N by .gitignore)` next to the skipped total.
+- `inspectRoot` reports `gitignored` and warns before an index is even started.
+
+`respectGitignore: false` restores the old behaviour exactly: no `.gitignore` is
+read, no path is skipped for this reason, and the counters read zero. It is a
+per-project setting (`DEFAULT_SETTINGS` in `src/host/30-store.js`), so a
+repository that deliberately indexes its build output can opt out.
+
+`tests/walk.mjs` covers every row of the table above, each with a near-miss that
+must be kept, plus the counters, the opt-out and a malformed file. The suite was
+mutation-tested: forcing `respectGitignore` off fails 12 checks, and disabling
+anchoring fails 6.

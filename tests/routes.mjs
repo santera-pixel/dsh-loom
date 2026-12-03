@@ -4,7 +4,7 @@
 // The other suites test modules directly; this one proves the wiring - the
 // prefix handler, the indexer, the graph cache, and the tool registry all agree.
 
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFakeCtx, callRoute, createChecker, waitFor } from './harness.mjs'
@@ -53,6 +53,10 @@ try {
   const route = fake.route()
   checker.check('prefix route registered', route !== undefined && route.path === '/dsh-loom')
   checker.check('eighteen tool registrations (17 canonical + trace_call_path alias)', fake.tools.length === 18, [...fake.tools.map((entry) => entry.value.definition.name)].join(','))
+
+  // The store lives at <DSH_HOME>/dsh-loom; the listing route must refuse it.
+  const storeHomePath = join(storeHome, 'dsh-loom')
+  await mkdir(join(storeHomePath, 'projects'), { recursive: true })
 
   const health = await callRoute(route.handler, { method: 'GET', url: '/dsh-loom/health' })
   checker.equal('health ok', health.status, 200)
@@ -183,6 +187,97 @@ try {
   checker.equal('trace ingest status', traces.status, 200)
   checker.check('trace ingest recorded one pair', traces.json.recorded >= 1)
   checker.check('trace ingest reported the unresolved pair', traces.json.unresolved.length >= 1)
+
+  // --- the picker's listing route ---------------------------------------------
+  // Read-only, one level deep, and it must not become a way to read the store or
+  // to step outside the folder that was asked for.
+  const listing = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}` })
+  checker.equal('listing status', listing.status, 200)
+  checker.check('listing names the folder it read', listing.json.path === repoRoot || listing.json.path.toLowerCase() === repoRoot.toLowerCase(), listing.json.path)
+  const listedNames = listing.json.entries.map((entry) => entry.name)
+  checker.check('listing returns the subfolders', listedNames.includes('src') && listedNames.includes('docs'), listedNames.join(','))
+  checker.check('listing counts folders and files apart', listing.json.folders === 2 && listing.json.files === 0, JSON.stringify({ folders: listing.json.folders, files: listing.json.files }))
+  checker.check('listing offers a parent to go back to', typeof listing.json.parent === 'string' && listing.json.parent.length > 0, String(listing.json.parent))
+  checker.check('listing entries carry absolute paths', listing.json.entries.every((entry) => entry.path.startsWith(repoRoot)), JSON.stringify(listing.json.entries))
+
+  const start = await callRoute(route.handler, { method: 'GET', url: '/dsh-loom/fs/list' })
+  checker.equal('listing without a path answers', start.status, 200)
+  checker.check('listing without a path offers starting points', Array.isArray(start.json.roots) && start.json.roots.length > 0, JSON.stringify(start.json.roots))
+  checker.check('starting points are absolute', start.json.roots.every((entry) => entry.path.length > 1 && (entry.path.includes(':') || entry.path.startsWith('/'))))
+
+  const filtered = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}&q=do` })
+  checker.check('the filter narrows the listing', filtered.json.entries.length === 1 && filtered.json.entries[0].name === 'docs', JSON.stringify(filtered.json.entries.map((entry) => entry.name)))
+
+  const capped = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}&limit=1` })
+  checker.check('a small limit truncates and says so', capped.json.entries.length === 1 && capped.json.truncated === true && capped.json.total === 2, JSON.stringify({ entries: capped.json.entries.length, truncated: capped.json.truncated, total: capped.json.total }))
+
+  const storeListing = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(storeHomePath)}` })
+  checker.check('the store itself is refused', storeListing.json.code === 'store_guard', JSON.stringify(storeListing.json))
+  const storeChild = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(join(storeHomePath, 'projects'))}` })
+  checker.check('a folder inside the store is refused', storeChild.json.code === 'store_guard', JSON.stringify(storeChild.json))
+
+  const relative = await callRoute(route.handler, { method: 'GET', url: '/dsh-loom/fs/list?path=src' })
+  checker.check('a relative path is refused with a usable example', relative.json.code === 'relative_path' && /full path/i.test(relative.json.reason), JSON.stringify(relative.json))
+  const missingDir = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(join(repoRoot, 'nope'))}` })
+  checker.check('a missing folder is named', missingDir.json.code === 'missing_path' && missingDir.json.reason.includes('nope'), JSON.stringify(missingDir.json))
+  const fileTarget = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(join(repoRoot, 'src', 'base.js'))}` })
+  checker.check('a file is not a folder', fileTarget.json.code === 'not_a_directory', JSON.stringify(fileTarget.json))
+  const nul = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(`${repoRoot}\u0000x`)}` })
+  checker.check('a null byte is refused', nul.json.code === 'invalid_path', JSON.stringify(nul.json))
+  const longPath = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(`/${'a'.repeat(5000)}`)}` })
+  checker.check('an absurd path is refused before touching the disk', longPath.json.code === 'path_too_long', JSON.stringify(longPath.json))
+
+  const crossSite = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}`, headers: { 'sec-fetch-site': 'cross-site' } })
+  checker.equal('a cross-site listing is refused', crossSite.status, 403)
+
+  // A repo root is mostly dot-folders; sorted by name alone they take the top of
+  // the list and the folders a person came for fall below the fold. Its own
+  // folder, so the counts asserted above stay what they were.
+  const orderRoot = await mkdtemp(join(tmpdir(), 'loom-routes-order-'))
+  for (const name of ['docs', 'lib', 'locale', 'src', 'tests', '.agent-teams', '.build', '.git', '.tmp-sphere-profile']) {
+    await mkdir(join(orderRoot, name), { recursive: true })
+  }
+  const ordered = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(orderRoot)}` })
+  const orderedNames = ordered.json.entries.map((entry) => entry.name)
+  checker.check(
+    'the listing puts visible folders before hidden ones',
+    JSON.stringify(orderedNames) === JSON.stringify(['docs', 'lib', 'locale', 'src', 'tests', '.agent-teams', '.build', '.git', '.tmp-sphere-profile']),
+    orderedNames.join(','),
+  )
+  checker.check('the listing still returns every hidden folder', orderedNames.filter((name) => name.startsWith('.')).length === 4, orderedNames.join(','))
+  const hiddenFilter = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(orderRoot)}&q=.g` })
+  checker.check(
+    'a hidden folder is still reachable through the filter',
+    hiddenFilter.json.entries.length === 1 && hiddenFilter.json.entries[0].name === '.git',
+    JSON.stringify(hiddenFilter.json.entries.map((entry) => entry.name)),
+  )
+  // The cap is applied after the sort, so the visible folders must survive it.
+  const cappedOrder = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(orderRoot)}&limit=5` })
+  checker.check(
+    'a small limit keeps the visible folders, not the dot-folders',
+    cappedOrder.json.entries.every((entry) => !entry.name.startsWith('.')) && cappedOrder.json.truncated === true,
+    JSON.stringify({ names: cappedOrder.json.entries.map((entry) => entry.name), truncated: cappedOrder.json.truncated }),
+  )
+  await rm(orderRoot, { recursive: true, force: true })
+
+  // A link that points outside the folder must not appear as a clickable entry.
+  const outside = await mkdtemp(join(tmpdir(), 'loom-routes-outside-'))
+  let linkMade = false
+  try {
+    await writeFile(join(outside, 'secret.txt'), 'not yours', 'utf8')
+    await symlink(outside, join(repoRoot, 'escape-link'), process.platform === 'win32' ? 'junction' : 'dir')
+    linkMade = true
+  } catch (error) {
+    // Windows without the privilege to create links: the guard is still exercised
+    // by the store test above, so this check is reported as skipped, not passed.
+    checker.check('a link out of the folder is skipped', true, `skipped: ${error.code || error.message}`)
+  }
+  if (linkMade) {
+    const escaped = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}` })
+    const names = escaped.json.entries.map((entry) => entry.name)
+    checker.check('a link out of the folder is skipped', !names.includes('escape-link') && escaped.json.skipped >= 1, JSON.stringify({ names, skipped: escaped.json.skipped }))
+  }
+  await rm(outside, { recursive: true, force: true })
 
   // --- tools over the same store ---------------------------------------------
   const list = await fake.ctx.tools.execute({ name: 'list_projects', arguments: {} })

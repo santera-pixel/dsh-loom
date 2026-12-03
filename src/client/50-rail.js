@@ -7,21 +7,33 @@ function ProjectRail({ state, store, addInputId }) {
   const [inspecting, setInspecting] = React.useState(false)
   const [error, setError] = React.useState('')
   const [adding, setAdding] = React.useState(false)
+  const [browsing, setBrowsing] = React.useState(false)
+  const [focusedId, setFocusedId] = React.useState('')
   const projects = state.status && Array.isArray(state.status.projects) ? state.status.projects : []
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
 
-  const inspect = async () => {
-    if (root.trim() === '') {
-      setError('a folder path is required')
+  const inspect = async (candidate) => {
+    const target = typeof candidate === 'string' ? candidate : root
+    if (target.trim() === '') {
+      setError('choose a folder, or paste its path')
       return
     }
     setInspecting(true)
     setError('')
     setPreview(null)
-    const result = await store.inspectRoot(root.trim())
+    const result = await store.inspectRoot(target.trim())
     setPreview(result)
     setInspecting(false)
+  }
+
+  // The picker's confirm: keep the folder as a recent root and read it, without
+  // indexing. Nothing reaches the store until Index is pressed.
+  const chooseFolder = async (path) => {
+    setBrowsing(false)
+    setRoot(path)
+    store.rememberRoot(path)
+    await inspect(path)
   }
 
   const submit = async () => {
@@ -66,10 +78,19 @@ function ProjectRail({ state, store, addInputId }) {
                     className: cx('loom-project', state.selectedId === entry.id && 'is-active'),
                     role: 'button',
                     tabIndex: 0,
+                    'aria-current': state.selectedId === entry.id ? 'true' : undefined,
+                    'aria-label': `${entry.name || entry.id}, ${count(entry.nodes)} nodes, ${entry.status === 'error' ? 'last run failed' : 'indexed'}`,
+                    title: entry.root,
                     onClick: () => store.selectProject(entry.id),
                     onKeyDown: (event) => {
-                      if (event.key === 'Enter') store.selectProject(entry.id)
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        store.selectProject(entry.id)
+                      }
                     },
+                    onFocus: () => setFocusedId(entry.id),
+                    onBlur: () => setFocusedId(''),
+                    style: focusedId === entry.id ? { outline: '2px solid var(--accent-hi)', outlineOffset: '1px' } : undefined,
                   },
                   h('b', null, entry.name || entry.id),
                   h(
@@ -88,29 +109,53 @@ function ProjectRail({ state, store, addInputId }) {
       Panel,
       {
         title: 'Add project',
-        hint: 'Paste a folder path. Inspect reads the folder without indexing it; Index reads it and stores the graph.',
+        hint: 'Browse to a folder, or paste its path. Inspect reads the folder without indexing it; Index reads it and stores the graph.',
         accent: 'var(--magenta)',
         tight: true,
         children: h(
           'div',
           { className: 'loom-col', style: { gap: '7px' } },
-          h('div', { className: 'loom-field' }, h(Label, null, 'Root'), h('input', { id: addInputId, className: 'loom-input', placeholder: 'D:\\path\\to\\repo', value: root, onChange: (event) => setRoot(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') inspect() } })),
-          h('div', { className: 'loom-field' }, h(Label, null, 'Name'), h('input', { className: 'loom-input', placeholder: 'optional', value: name, onChange: (event) => setName(event.target.value) })),
-          h(
-            'div',
-            { className: 'loom-row', style: { gap: '6px' } },
-            h(Button, { onClick: inspect, disabled: inspecting || adding || root.trim() === '' }, inspecting ? 'reading…' : 'Inspect'),
-            h(
-              Button,
-              {
-                kind: 'primary',
-                onClick: submit,
-                title: root.trim() === '' ? 'Paste a folder path first' : undefined,
-                disabled: adding || root.trim() === '' || (preview !== null && preview.indexable === false),
-              },
-              adding ? 'indexing…' : 'Index',
-            ),
-          ),
+          browsing
+            ? h(FolderPicker, {
+                store,
+                initialPath: root.trim(),
+                onChoose: chooseFolder,
+                onCancel: () => setBrowsing(false),
+              })
+            : h(
+                'div',
+                { className: 'loom-field' },
+                h(Label, null, 'Root'),
+                h(
+                  'div',
+                  { className: 'loom-row', style: { gap: '4px' } },
+                  h('input', { id: addInputId, className: 'loom-input', placeholder: 'D:\\path\\to\\repo', value: root, onChange: (event) => setRoot(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') inspect() } }),
+                  h(Button, { kind: 'ghost', icon: 'folder', onClick: () => setBrowsing(true), title: 'Browse the filesystem for a folder' }, 'Browse'),
+                ),
+              ),
+          // While the picker is open the root is still the previous value, so
+          // Inspect/Index would act on a folder the user is in the middle of
+          // replacing. They come back the moment the picker closes.
+          browsing
+            ? null
+            : h('div', { className: 'loom-field' }, h(Label, null, 'Name'), h('input', { className: 'loom-input', placeholder: 'optional', value: name, onChange: (event) => setName(event.target.value) })),
+          browsing
+            ? null
+            : h(
+                'div',
+                { className: 'loom-row', style: { gap: '6px' } },
+                h(Button, { onClick: () => inspect(), disabled: inspecting || adding || root.trim() === '' }, inspecting ? 'reading…' : 'Inspect'),
+                h(
+                  Button,
+                  {
+                    kind: 'primary',
+                    onClick: submit,
+                    title: root.trim() === '' ? 'Choose a folder first' : undefined,
+                    disabled: adding || root.trim() === '' || (preview !== null && preview.indexable === false),
+                  },
+                  adding ? 'indexing…' : 'Index',
+                ),
+              ),
           error !== '' ? h('div', { className: 'loom-field-error' }, error) : null,
           preview !== null ? h(InspectPreview, { preview }) : null,
         ),
@@ -161,7 +206,7 @@ function InspectPreview({ preview }) {
   )
 }
 
-function SideColumn({ state }) {
+function SideColumn({ state, onOpenFile }) {
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
   const stats = detail && detail.stats ? detail.stats : null
@@ -192,8 +237,8 @@ function SideColumn({ state }) {
                   'div',
                   { className: 'loom-row', style: { alignItems: 'flex-start', gap: '10px' } },
                   h('div', { className: 'loom-hero-big' }, h('b', null, count(project.nodes)), h('span', null, 'nodes')),
-                  h('div', { className: 'loom-hero-big' }, h('b', { style: { color: 'var(--cyan)' } }, count(project.edges)), h('span', null, 'edges')),
-                  h('div', { className: 'loom-hero-big' }, h('b', { style: { color: 'var(--violet)' } }, count(stats ? stats.symbols : 0)), h('span', null, 'symbols')),
+                  h('div', { className: 'loom-hero-big' }, h('b', null, count(project.edges)), h('span', null, 'edges')),
+                  h('div', { className: 'loom-hero-big' }, h('b', null, count(stats ? stats.symbols : 0)), h('span', null, 'symbols')),
                 ),
                 h('div', { className: 'loom-row' }, h('span', { className: 'loom-label' }, 'largest files'), h('span', { className: 'loom-spacer' }), h('span', { className: 'loom-mono loom-muted' }, count(project.files))),
                 h(Spark, { values: topFiles.map((entry) => entry.count) }),
@@ -203,7 +248,12 @@ function SideColumn({ state }) {
                   topFiles.slice(0, 4).map((entry) =>
                     h(
                       Row,
-                      { key: entry.file, title: entry.file },
+                      {
+                        key: entry.file,
+                        title: `${entry.file} · ${count(entry.count)} nodes. Click to outline this file.`,
+                        label: `Outline ${entry.file}`,
+                        onClick: onOpenFile ? () => onOpenFile(entry.file) : undefined,
+                      },
                       h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, shortFile(entry.file)),
                       h('span', { className: 'loom-spacer' }),
                       h('em', { className: 'loom-mono loom-muted' }, count(entry.count)),
@@ -254,7 +304,7 @@ function SideColumn({ state }) {
             accent: 'var(--amber)',
             count: warnings.length + skipped.length + broken.length,
             tight: true,
-            children: h(HealthList, { warnings, skipped, broken }),
+            children: h(HealthList, { warnings, skipped, broken, onOpenFile }),
           },
         )
       : null,
@@ -264,9 +314,12 @@ function SideColumn({ state }) {
 /**
  * The health list. A bare number next to "Health" is a score with no meaning,
  * so each signal gets a plain-language label, a count and a hover explanation,
- * and a clean run says so instead of rendering an empty panel.
+ * and a clean run says so instead of rendering an empty panel. Each row opens
+ * to the paths behind the count, and a path opens its file.
  */
-function HealthList({ warnings, skipped, broken }) {
+function HealthList({ warnings, skipped, broken, onOpenFile }) {
+  const [open, setOpen] = React.useState('')
+  const [focused, setFocused] = React.useState('')
   const rows = []
   if (warnings.length > 0) {
     rows.push({
@@ -284,6 +337,7 @@ function HealthList({ warnings, skipped, broken }) {
       value: skipped.length,
       why: 'Entries the walker left out on purpose: symlinks, lockfiles, binary files, excluded folders, or files larger than the size cap.',
       detail: skipped.slice(0, 4).map((entry) => (typeof entry === 'string' ? entry : `${entry.file} — ${entry.reason}`)),
+      files: skipped.slice(0, 4).map((entry) => (typeof entry === 'string' ? entry : entry.file)).filter(Boolean),
     })
   }
   if (broken.length > 0) {
@@ -293,6 +347,7 @@ function HealthList({ warnings, skipped, broken }) {
       value: broken.length,
       why: 'Files whose language extractor threw. Each keeps its File node, but its symbols and calls are missing from the graph.',
       detail: broken.slice(0, 4).map((entry) => (typeof entry === 'string' ? entry : entry.file || String(entry))),
+      files: broken.slice(0, 4).map((entry) => (typeof entry === 'string' ? entry : entry.file)).filter(Boolean),
     })
   }
   if (rows.length === 0) {
@@ -306,30 +361,62 @@ function HealthList({ warnings, skipped, broken }) {
   return h(
     'div',
     { className: 'loom-health' },
-    rows.map((row) =>
-      h(
-        'div',
-        { key: row.key, className: 'loom-health-row', title: row.why },
-        h(Dot, { tone: 'warn' }),
-        h('span', { className: 'loom-health-label' }, row.label),
-        h('span', { className: 'loom-spacer' }),
-        h('em', { className: 'loom-mono' }, count(row.value)),
-      ),
-    ),
-    rows.map((row) =>
-      row.detail.length > 0
-        ? h(
-            'details',
-            { key: `d-${row.key}`, className: 'loom-health-detail' },
-            h('summary', null, `show ${row.label.toLowerCase()}`),
-            h('ul', null, row.detail.map((line, index) => h('li', { key: index, title: line }, line))),
-          )
-        : null,
-    ),
+    rows.map((row) => {
+      const expanded = open === row.key
+      return h(
+        React.Fragment,
+        { key: row.key },
+        h(
+          'div',
+          {
+            className: 'loom-health-row',
+            title: row.why,
+            role: 'button',
+            tabIndex: 0,
+            'aria-expanded': expanded ? 'true' : 'false',
+            'aria-label': `${row.label}: ${count(row.value)}. ${expanded ? 'Hide' : 'Show'} the entries.`,
+            onClick: () => setOpen(expanded ? '' : row.key),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                setOpen(expanded ? '' : row.key)
+              }
+            },
+            onFocus: () => setFocused(row.key),
+            onBlur: () => setFocused(''),
+            style: focused === row.key ? { outline: '2px solid var(--accent-hi)', outlineOffset: '1px', cursor: 'pointer' } : { cursor: 'pointer' },
+          },
+          h(Dot, { tone: 'warn' }),
+          h('span', { className: 'loom-health-label' }, row.label),
+          h('span', { className: 'loom-spacer' }),
+          h('em', { className: 'loom-mono' }, count(row.value)),
+          h('span', { className: 'loom-mono loom-muted', style: { fontSize: '9px' } }, expanded ? '▾' : '▸'),
+        ),
+        expanded
+          ? h(
+              'div',
+              { className: 'loom-health-detail', style: { paddingLeft: '12px' } },
+              h(
+                'ul',
+                null,
+                row.detail.map((line, index) =>
+                  h(
+                    'li',
+                    { key: index, title: line },
+                    row.files && row.files[index] && onOpenFile
+                      ? h(Link, { onClick: () => onOpenFile(row.files[index]), title: `Outline ${row.files[index]}`, label: `Outline ${row.files[index]}` }, line)
+                      : line,
+                  ),
+                ),
+              ),
+            )
+          : null,
+      )
+    }),
   )
 }
 
-function CardsRow({ state, store, onInspect, selected, onOpenTab }) {
+function CardsRow({ state, store, onInspect, selected, onOpenTab, onOpenFile }) {
   const detail = state.detail
   const project = detail && detail.project ? detail.project : null
   const stats = detail && detail.stats ? detail.stats : null
@@ -365,7 +452,7 @@ function CardsRow({ state, store, onInspect, selected, onOpenTab }) {
         children: h(
           React.Fragment,
           null,
-          h(MiniMap, { data, accent: '#22d3ee' }),
+          h(MiniMap, { data, accent: 'var(--accent-hi)' }),
           h(
             'div',
             { className: 'loom-row', style: { gap: '6px' } },
@@ -386,7 +473,7 @@ function CardsRow({ state, store, onInspect, selected, onOpenTab }) {
         count: byLabel.length,
         tight: true,
         actions: h(Button, { kind: 'ghost', onClick: () => onOpenTab('schema') }, 'query →'),
-        children: byLabel.length === 0 ? h(Empty, { title: 'No symbols', hint: 'Labels appear once the extractors run.' }) : h(Rose, { entries: byLabel, accent: '#a78bfa' }),
+        children: byLabel.length === 0 ? h(Empty, { title: 'No symbols', hint: 'Labels appear once the extractors run.' }) : h(Rose, { entries: byLabel, accent: 'var(--accent)' }),
       },
     ),
     h(
@@ -416,27 +503,53 @@ function CardsRow({ state, store, onInspect, selected, onOpenTab }) {
               ),
       },
     ),
-    h(TerminalPanel, { projectId, onInspect, selected }),
+    h(TerminalPanel, { projectId, onInspect, onOpenFile, selected }),
     h(
       Panel,
       {
         title: 'Architecture',
-        hint: 'Packages and HTTP routes detected in the graph.',
+        hint: 'Packages and HTTP routes detected in the graph. Click a package to outline its files, or a route to read it.',
         accent: 'var(--magenta)',
         tight: true,
-        children: h(ArchitectureCard, { projectId, onNavigate: store.selectProject, project, arch: detail && detail.schema }),
+        children: h(ArchitectureCard, { projectId, onNavigate: store.selectProject, onOpenFile, onInspect, project, graph, arch: detail && detail.schema }),
       },
     ),
   )
 }
 
-function ArchitectureCard({ projectId, project, arch }) {
+/**
+ * A package row names a top-level folder, not a file, so the click has to land
+ * on something a reader can open. The graph already holds every file path, so
+ * the first file under that folder is the honest target: it is the same folder
+ * the count came from, and the outline shows the rest of it.
+ */
+function firstFileIn(packageName, graph) {
+  const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : []
+  const prefix = packageName === '.' ? '' : `${packageName}/`
+  for (const node of nodes) {
+    const file = node && typeof node.file === 'string' ? node.file : ''
+    if (file === '') continue
+    if (packageName === '.') {
+      if (file.indexOf('/') === -1) return file
+      continue
+    }
+    if (file.startsWith(prefix)) return file
+  }
+  return ''
+}
+
+function ArchitectureCard({ projectId, project, arch, graph, onOpenFile, onInspect }) {
   const loaded = useAsync(() => (projectId === '' ? Promise.resolve(null) : fetchArchitecture(projectId)), [projectId])
   const architecture = loaded.data && loaded.data.architecture ? loaded.data.architecture : null
-  if (loaded.loading) return h('span', { className: 'loom-mono loom-muted' }, 'reading…')
+  if (projectId === '') return h(Empty, { title: 'No project', hint: 'Select a repository to read its architecture.' })
+  if (loaded.loading) return h(Loading, { title: 'Reading the architecture', hint: 'Packages, routes and hotspots come from the stored graph.' })
+  if (loaded.error) {
+    return h(ErrorNote, null, `The architecture could not be read: ${loaded.error.message || loaded.error}. Re-index the project, then reopen this card.`)
+  }
   if (architecture === null) return h(Empty, { title: 'No architecture yet', hint: 'Index a project to see packages, routes and clusters.' })
   const packages = Array.isArray(architecture.packages) ? architecture.packages : []
   const routes = Array.isArray(architecture.routes) ? architecture.routes : []
+  const hotspots = Array.isArray(architecture.hotspots) ? architecture.hotspots : []
   const labels = Array.isArray(arch && arch.labels) ? arch.labels : Array.isArray(arch && arch.nodeLabels) ? arch.nodeLabels : []
   return h(
     'div',
@@ -451,16 +564,66 @@ function ArchitectureCard({ projectId, project, arch }) {
     h(
       'div',
       { className: 'loom-list' },
-      packages.slice(0, 3).map((entry) =>
-        h(
+      packages.slice(0, 3).map((entry) => {
+        const folder = entry.name || entry.dir || ''
+        const target = firstFileIn(folder, graph)
+        return h(
           Row,
-          { key: entry.name || entry.dir, title: entry.dir },
-          h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, entry.name || entry.dir),
+          {
+            key: folder,
+            title: target === '' ? `${folder} · ${count(entry.files || 0)} files. No file path in the graph slice to open.` : `${folder} · ${count(entry.files || 0)} files. Click to outline ${target}.`,
+            label: target === '' ? undefined : `Outline ${target}`,
+            onClick: target !== '' && onOpenFile ? () => onOpenFile(target) : undefined,
+          },
+          h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, folder),
           h('span', { className: 'loom-spacer' }),
           h('em', { className: 'loom-mono loom-muted' }, count(entry.files || 0)),
-          h(CopyButton, { text: entry.dir || entry.name || '', label: 'path' }),
-        ),
-      ),
+          h(CopyButton, { text: folder, label: 'path' }),
+        )
+      }),
     ),
+    routes.length > 0
+      ? h(
+          'div',
+          { className: 'loom-list' },
+          routes.slice(0, 3).map((entry) =>
+            h(
+              Row,
+              {
+                key: `${entry.name}-${entry.file}-${entry.line}`,
+                title: `${entry.name} · ${entry.file || 'no file'}${entry.line ? `:${entry.line}` : ''}`,
+                label: `Read ${entry.name} in ${entry.file || 'the graph'}`,
+                onClick: entry.file && onOpenFile ? () => onOpenFile(entry.file) : undefined,
+              },
+              h('i', { className: 'loom-kind', style: { '--accent': kindColour('Route') } }, 'R'),
+              h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, entry.name),
+              h('span', { className: 'loom-spacer' }),
+              h('em', { className: 'loom-mono loom-muted loom-trunc', style: { maxWidth: '110px' } }, shortFile(entry.file)),
+            ),
+          ),
+        )
+      : null,
+    hotspots.length > 0
+      ? h(
+          'div',
+          { className: 'loom-col', style: { gap: '2px' } },
+          h('span', { className: 'loom-label' }, 'hotspots'),
+          hotspots.slice(0, 3).map((entry) =>
+            h(
+              Row,
+              {
+                key: entry.qname,
+                title: `${entry.qname} · ${entry.why}`,
+                label: `Inspect ${entry.qname}`,
+                onClick: onInspect ? () => onInspect({ id: entry.qname, label: entry.label, name: entry.name, file: entry.file, line: entry.line }) : undefined,
+              },
+              h('i', { className: 'loom-kind', style: { '--accent': kindColour(entry.label) } }, (entry.label || '?')[0]),
+              h('span', { className: 'loom-trunc loom-mono', style: { fontSize: '10px' } }, entry.name),
+              h('span', { className: 'loom-spacer' }),
+              h('em', { className: 'loom-mono loom-muted' }, `${count(entry.callers)} in`),
+            ),
+          ),
+        )
+      : null,
   )
 }

@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   maxFileSizeKb: 1024,
   includeHidden: false,
   indexTests: true,
+  respectGitignore: true,
   autoIndex: false,
 })
 
@@ -137,6 +138,7 @@ function effectiveSettings(overrides) {
   merged.maxFileSizeKb = clampInt(merged.maxFileSizeKb, 8, 51200, DEFAULT_SETTINGS.maxFileSizeKb)
   merged.includeHidden = merged.includeHidden === true
   merged.indexTests = merged.indexTests !== false
+  merged.respectGitignore = merged.respectGitignore !== false
   merged.autoIndex = merged.autoIndex === true
   merged.excludes = Array.isArray(merged.excludes)
     ? merged.excludes.filter((pattern) => typeof pattern === 'string' && pattern.trim() !== '')
@@ -200,6 +202,21 @@ class LoomStore {
         version: REGISTRY_VERSION,
         projects,
         recovery: typeof registry.recovery === 'string' ? registry.recovery : '',
+      }
+      // A run that was in flight when the process died leaves `status:indexing`
+      // behind, and nothing else ever clears it: the panel then shows a card
+      // that claims to be indexing forever, with an empty graph. No run can
+      // survive a restart, so any such row is stale by definition.
+      let reconciled = 0
+      for (const entry of Object.values(projects)) {
+        if (entry.status !== 'indexing') continue
+        entry.status = 'error'
+        entry.error = 'the index run was interrupted before it finished (the process stopped); re-index to rebuild it'
+        entry.updatedAt = nowMs()
+        reconciled += 1
+      }
+      if (reconciled > 0) {
+        this.registry.recovery = `${reconciled} interrupted index run(s) were marked as failed; re-index to rebuild them`
       }
     }
     const settings = await this.#readJsonQuarantined(this.settingsPath, 'settings')

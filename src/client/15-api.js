@@ -40,6 +40,21 @@ const fetchSettings = () => api('/settings')
 const postSettings = (body) => api('/settings', { method: 'POST', body })
 const cancelRun = (projectId) => api(projectPath(projectId, '/cancel'), { method: 'POST' })
 
+/**
+ * List the folders inside one directory, for the project picker.
+ *
+ * An empty path asks the host for its starting points (home, working folder,
+ * drives) instead of a listing, which is what the picker shows before the user
+ * has chosen anything.
+ */
+const fetchDirectory = (path, query) => {
+  const params = new URLSearchParams()
+  if (typeof path === 'string' && path !== '') params.set('path', path)
+  if (typeof query === 'string' && query !== '') params.set('q', query)
+  const suffix = params.toString() === '' ? '' : `?${params.toString()}`
+  return api(`/fs/list${suffix}`)
+}
+
 function activeProjectId(state) {
   if (state === null || state === undefined) return ''
   if (state.detail !== null && state.detail !== undefined && state.detail.project !== undefined) return state.detail.project.id

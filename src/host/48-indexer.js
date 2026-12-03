@@ -13,6 +13,18 @@ const INDEX_RUNS = new Map()
 /** How many files are read+parsed at once. */
 const EXTRACT_CONCURRENCY = 8
 
+/**
+ * Hard ceiling on what one file may cost to read, whatever `maxFileSizeKb` says.
+ *
+ * The setting is a user preference and it is clamped to 51200 KB, so a store
+ * that once carried 50 MB lets vendored `parser.c` files through — and eight of
+ * those read at once is what killed the process with
+ * `FATAL ERROR: Ineffective mark-compacts near heap limit`. A source file that
+ * is larger than this is not a source file a human reads; it is generated or
+ * vendored, and skipping it with a named reason beats dying.
+ */
+const EXTRACT_MAX_BYTES = 8 * 1024 * 1024
+
 /** Start (or restart) indexing a project. Returns once the run has started. */
 async function startIndex(store, request) {
   const requested = String(request?.root ?? request?.path ?? '').trim()
@@ -30,10 +42,16 @@ async function startIndex(store, request) {
   if (!info.isDirectory()) {
     throw new Error(`path is not a directory: ${root}; index the project folder itself, not a file inside it`)
   }
-  if (isInside(store.home, root)) {
+  // Compare real folders, not spellings: a junction or a UNC alias of the store
+  // is still the store, and `realpath` is what turns an alias into the truth.
+  const [realRoot, realHome] = await Promise.all([
+    realpath(root).catch(() => root),
+    realpath(store.home).catch(() => store.home),
+  ])
+  if (isInside(realHome, realRoot)) {
     throw new Error(`refusing to index Loom’s own store directory (${root}); index a project folder instead`)
   }
-  if (isInside(root, store.home)) {
+  if (isInside(realRoot, realHome)) {
     throw new Error(`refusing to index a folder that contains Loom’s store: ${root}; index the project folder itself`)
   }
 
@@ -140,7 +158,16 @@ function buildRunWarnings(run) {
   if (report.skippedDepth > 0) {
     warnings.push(`${report.skippedDepth} folder(s) sit deeper than the 32-level limit and were skipped`)
   }
-  const explained = (report.skippedUnreadable ?? 0) + (report.skippedVanished ?? 0) + (report.skippedSymlinks ?? 0) + (report.skippedDepth ?? 0)
+  if (report.skippedGitignored > 0) {
+    const patterns = Array.isArray(report.gitignorePatterns) && report.gitignorePatterns.length > 0
+      ? ` (${report.gitignorePatterns.join(', ')}${report.gitignorePatterns.length >= 8 ? ', …' : ''})`
+      : ''
+    warnings.push(`${report.skippedGitignored} path(s) are ignored by .gitignore and were not indexed${patterns}`)
+  }
+  if (report.skippedOversized > 0) {
+    warnings.push(`${report.skippedOversized} file(s) were larger than ${formatBytes(EXTRACT_MAX_BYTES)} and kept their File node only; raise maxFileSizeKb only if you mean to read generated code`)
+  }
+  const explained = (report.skippedUnreadable ?? 0) + (report.skippedVanished ?? 0) + (report.skippedSymlinks ?? 0) + (report.skippedDepth ?? 0) + (report.skippedGitignored ?? 0)
   const unexplained = report.skipped - explained
   if (unexplained > 0) warnings.push(`${unexplained} file(s) skipped by the walker (binary, hidden, ignored or too large)`)
   if (report.unresolvedImports > 0) warnings.push(`${report.unresolvedImports} import(s) did not resolve to a file`)
@@ -196,9 +223,25 @@ async function executeIndex(store, project, run) {
   run.filesTotal = walked.files.length
   run.phase = 'extracting'
   const extracts = new Map()
+  let oversized = 0
   await mapPool(walked.files, EXTRACT_CONCURRENCY, async (entry) => {
     if (run.signal.cancelled === true) return
     if (!hasExtractor(entry.language, entry.rel) && !hasMentionFallback(entry.language)) {
+      run.filesDone += 1
+      return
+    }
+    // Check the size before reading, not after: the point is to never hold the
+    // bytes. `entry.size` comes from the walk's stat, so this costs nothing.
+    if (entry.size > EXTRACT_MAX_BYTES) {
+      oversized += 1
+      extracts.set(entry.rel, {
+        language: entry.language,
+        file: entry.rel,
+        symbols: [],
+        imports: [],
+        calls: [],
+        error: `file is ${formatBytes(entry.size)}, over the ${formatBytes(EXTRACT_MAX_BYTES)} read limit`,
+      })
       run.filesDone += 1
       return
     }
@@ -246,6 +289,7 @@ async function executeIndex(store, project, run) {
   run.finishedAt = finishedAt
   const skipped = walked.skipped ?? []
   const countReason = (prefix) => skipped.filter((entry) => String(entry.reason ?? '').startsWith(prefix)).length
+  const gitignore = walked.gitignore ?? { files: 0, rules: 0, skipped: 0, patterns: [] }
   run.report = {
     files: walked.files.length,
     skipped: skipped.length,
@@ -253,6 +297,11 @@ async function executeIndex(store, project, run) {
     skippedVanished: countReason('vanished'),
     skippedSymlinks: skipped.filter((entry) => String(entry.reason ?? '').startsWith('symlink')).length,
     skippedDepth: skipped.filter((entry) => entry.reason === 'directory depth limit').length,
+    skippedGitignored: gitignore.skipped,
+    gitignoreFiles: gitignore.files,
+    gitignoreRules: gitignore.rules,
+    gitignorePatterns: gitignore.patterns,
+    skippedOversized: oversized,
     truncated: walked.truncated,
     truncatedAt: walked.truncatedAt ?? '',
     overNodeCap,

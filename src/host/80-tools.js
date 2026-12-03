@@ -112,7 +112,7 @@ function registerLoomTools(ctx, store) {
         name: { type: 'string', description: 'Display name; defaults to the directory name.' },
         projectId: { type: 'string', description: 'Refresh this project id instead of deriving one.' },
         wait: { type: 'boolean', description: 'Wait for the run to finish (default false).' },
-        settings: { type: 'object', description: 'Per-run overrides: excludes[], maxFiles, maxNodes, maxFileSizeKb, includeHidden, indexTests.' },
+        settings: { type: 'object', description: 'Per-run overrides: excludes[], maxFiles, maxNodes, maxFileSizeKb, includeHidden, indexTests, respectGitignore.' },
       },
       ['root'],
     ),
@@ -128,7 +128,7 @@ function registerLoomTools(ctx, store) {
         const lines = [
           `Indexed ${value.project.name} (${value.project.id}) in ${run.durationMs} ms.`,
           `Root: ${value.project.root}`,
-          `Files: ${run.filesSeen} seen, ${run.filesTotal} indexed${report.skipped > 0 ? `, ${report.skipped} skipped` : ''}${report.truncated ? ' (truncated at maxFiles)' : ''}`,
+          `Files: ${run.filesSeen} seen, ${run.filesTotal} indexed${report.skipped > 0 ? `, ${report.skipped} skipped` : ''}${report.skippedGitignored > 0 ? ` (${report.skippedGitignored} by .gitignore)` : ''}${report.truncated ? ' (truncated at maxFiles)' : ''}`,
           `Graph: ${groupDigits(run.nodes)} nodes, ${groupDigits(run.edges)} edges, ${groupDigits(run.symbols)} symbols`,
         ]
         if (report.overNodeCap === true) lines.push('Capped: the graph stopped at maxNodes, so files after the cap are partial. Raise maxNodes for the full index.')

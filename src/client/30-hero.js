@@ -4,6 +4,7 @@ const HERO_VERTEX = `
 attribute vec3 aPos;
 attribute float aRand;
 attribute float aKind;
+attribute vec3 aColour;
 attribute float aSel;
 uniform mat3 uRot;
 uniform float uTime;
@@ -18,6 +19,7 @@ uniform float uChaos;
 varying float vGlow;
 varying float vPulse;
 varying float vKind;
+varying vec3 vColour;
 varying float vSel;
 void main() {
   vec3 p = uRot * aPos * uBreath;
@@ -31,6 +33,7 @@ void main() {
   vGlow = twinkle * (0.72 + 0.46 * uPulse);
   vPulse = uPulse;
   vKind = aKind;
+  vColour = aColour;
   vSel = aSel;
 }
 `
@@ -41,19 +44,22 @@ uniform float uFade;
 varying float vGlow;
 varying float vPulse;
 varying float vKind;
+varying vec3 vColour;
 varying float vSel;
 void main() {
   vec2 d = gl_PointCoord - 0.5;
   float r = length(d);
   if (r > 0.5) discard;
   float core = smoothstep(0.5, 0.0, r);
-  vec3 ink = mix(vec3(0.94, 0.97, 1.00), vec3(1.0, 0.34, 0.68), clamp(vKind * 1.4, 0.0, 1.0));
+  // The point wears its node kind. Degree is magnitude, not category, so it
+  // lifts brightness only and never moves the hue.
+  vec3 ink = vColour * (0.86 + vKind * 0.22);
   // The selected node turns white-hot and keeps a solid core, so "bold" reads
   // even where the shell is dense.
   ink = mix(ink, vec3(1.0, 0.98, 1.0), vSel * 0.9);
   float alpha = core * (0.62 + vGlow * 0.38);
   alpha = mix(alpha, min(1.0, alpha + 0.4), vSel) * uFade;
-  gl_FragColor = vec4(ink * (0.8 + vPulse * 0.24 + core * (1.0 + vPulse * 0.45) + vSel * 0.6), alpha);
+  gl_FragColor = vec4(ink * (0.9 + vPulse * 0.14 + core * 0.22 + vSel * 0.5), alpha);
 }
 `
 
@@ -93,9 +99,11 @@ void main() {
   float halo = smoothstep(0.88, 0.0, d);
   float coreRadius = 0.17 * uCore;
   float core = smoothstep(coreRadius, 0.0, d);
-  float alpha = halo * halo * halo * (0.16 + uPulse * 0.14) + core * (0.45 + uPulse * 0.25);
-  vec3 ink = mix(vec3(1.0, 0.88, 0.95), uColor, smoothstep(0.0, coreRadius, d));
-  gl_FragColor = vec4(ink * (0.55 + uPulse * 1.05), alpha * (0.6 + uPulse * 0.55));
+  float alpha = halo * halo * halo * (0.10 + uPulse * 0.08) + core * (0.30 + uPulse * 0.16);
+  // The core is a light source, not a brand moment: it stays near-white and
+  // only picks up the accent at its rim.
+  vec3 ink = mix(vec3(0.93, 0.94, 0.97), uColor, smoothstep(0.0, coreRadius, d));
+  gl_FragColor = vec4(ink * (0.62 + uPulse * 0.55), alpha * (0.6 + uPulse * 0.55));
 }
 `
 
@@ -134,7 +142,29 @@ const CHIP_ANCHORS = [
   { x: 84, y: 58 },
   { x: 14, y: 60 },
 ]
-const CHIP_ACCENTS = ['#ff2d95', '#22d3ee', '#a78bfa', '#f59e0b']
+// One accent for every chip: the chips name hubs, they are not categories, so
+// four different hues would encode nothing and cost the palette its calm.
+const CHIP_ACCENT = ACCENTS.accent
+
+// The legend names every kind the sphere can paint, in the same order the
+// palette defines them, so a swatch is never the only thing carrying a kind.
+const LEGEND_KINDS = [
+  ['Function', KINDS.Function],
+  ['Interface', KINDS.Interface],
+  ['Module', KINDS.Module],
+  ['Class', KINDS.Class],
+  ['Route', KINDS.Route],
+  ['File', KINDS.File],
+  ['other', KINDS.Variable],
+]
+
+/** CSS colour for one point of the hero payload, from its kind triple. */
+function kindCss(data, index) {
+  const r = Math.round((data.kindColours[index * 3] || 0) * 255)
+  const g = Math.round((data.kindColours[index * 3 + 1] || 0) * 255)
+  const b = Math.round((data.kindColours[index * 3 + 2] || 0) * 255)
+  return 'rgb(' + r + ',' + g + ',' + b + ')'
+}
 
 /**
  * The sphere. One WebGL2 pass draws a glow core, a sparse edge lattice and the
@@ -284,7 +314,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken, indexi
     return runCanvas2d(context2d, canvas, size, canvasRef, viewRef, dataRef, selectedRef, indexingRef, reduced, dpr)
   }, [size.width, size.height])
 
-  const anchors = data.hubs.map((hub, index) => ({ hub, ...CHIP_ANCHORS[index % CHIP_ANCHORS.length], accent: CHIP_ACCENTS[index % CHIP_ACCENTS.length] }))
+  const anchors = data.hubs.map((hub, index) => ({ hub, ...CHIP_ANCHORS[index % CHIP_ANCHORS.length], accent: CHIP_ACCENT }))
   const selectedNode = (nodes || []).find((node) => node.id === selected) || null
   return h(
     'div',
@@ -364,7 +394,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken, indexi
             },
             h('i', null),
             h('span', null, anchor.hub.name),
-            h('em', { style: { color: '#5b6575', fontStyle: 'normal' } }, String(anchor.hub.degree)),
+            h('em', { style: { color: 'var(--ink-4)', fontStyle: 'normal' } }, String(anchor.hub.degree)),
           ),
         )
       : null,
@@ -393,7 +423,7 @@ function HeroSphere({ nodes, edges, selected, onSelect, spin, resetToken, indexi
       h(
         'div',
         { className: 'loom-hero-legend' },
-        [['Function', '#ff2d95'], ['File', '#22d3ee'], ['Class', '#a3e635'], ['other', '#94a3b8']].map(([label, colour]) =>
+        LEGEND_KINDS.map(([label, colour]) =>
           h('span', { key: label, style: { color: colour } }, h('i', null), label),
         ),
         h('span', { className: 'loom-hero-hint is-end' }, 'drag to orbit · scroll to zoom'),
@@ -408,8 +438,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
   const glowProgram = linkProgram(gl, GLOW_VERTEX, GLOW_FRAGMENT)
   const leadProgram = linkProgram(gl, LEAD_VERTEX, LINE_FRAGMENT)
 
-  const pointBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer(), sel: gl.createBuffer() }
-  const dustBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer() }
+  const pointBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer(), colour: gl.createBuffer(), sel: gl.createBuffer() }
+  const dustBuffers = { pos: gl.createBuffer(), rand: gl.createBuffer(), kind: gl.createBuffer(), colour: gl.createBuffer() }
   const edgeBuffer = gl.createBuffer()
   const leaderBuffer = gl.createBuffer()
   const cornerBuffer = gl.createBuffer()
@@ -451,6 +481,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     gl.bufferData(gl.ARRAY_BUFFER, data.random, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.kind)
     gl.bufferData(gl.ARRAY_BUFFER, data.kinds, gl.STATIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.colour)
+    gl.bufferData(gl.ARRAY_BUFFER, data.kindColours, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.sel)
     gl.bufferData(gl.ARRAY_BUFFER, heroSelectionMask(data, selectedRef.current), gl.DYNAMIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.pos)
@@ -459,6 +491,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     gl.bufferData(gl.ARRAY_BUFFER, data.dustRandom, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.kind)
     gl.bufferData(gl.ARRAY_BUFFER, data.dustKinds, gl.STATIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.colour)
+    gl.bufferData(gl.ARRAY_BUFFER, data.dustColours, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, data.edgePositions, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, leaderBuffer)
@@ -534,7 +568,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
 
     // Hot core.
     gl.useProgram(glowProgram)
-    gl.uniform3f(glowUniforms.uColor, 1.0, 0.18, 0.55)
+    gl.uniform3f(glowUniforms.uColor, 0.443, 0.439, 1.0)
     gl.uniform1f(glowUniforms.uPulse, pulse)
     gl.uniform1f(glowUniforms.uCore, 0.82 + motion.glow * 0.5)
     gl.uniform1f(glowUniforms.uAspect, aspect)
@@ -550,7 +584,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     gl.uniform1f(lineUniforms.uZoom, view.zoom)
     gl.uniform1f(lineUniforms.uAspect, aspect)
     gl.uniform1f(lineUniforms.uFit, HERO_FIT)
-    gl.uniform4f(lineUniforms.uColor, 0.34, 0.68, 0.86, 0.09 + motion.glow * 0.13)
+    gl.uniform4f(lineUniforms.uColor, 0.545, 0.576, 0.620, 0.10 + motion.glow * 0.10)
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuffer)
     const linePos = gl.getAttribLocation(lineProgram, 'aPos')
     gl.enableVertexAttribArray(linePos)
@@ -562,7 +596,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     ringBuffers.forEach((buffer, index) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
       gl.vertexAttribPointer(linePos, 3, gl.FLOAT, false, 0, 0)
-      gl.uniform4f(lineUniforms.uColor, index === 0 ? 0.55 : 0.95, index === 0 ? 0.85 : 0.45, index === 0 ? 1.0 : 0.75, (index === 0 ? 0.8 : 0.6) * (0.55 + motion.glow * 0.6))
+    gl.uniform4f(lineUniforms.uColor, index === 0 ? 0.443 : 0.545, index === 0 ? 0.439 : 0.576, index === 0 ? 1.0 : 0.620, (index === 0 ? 0.55 : 0.40) * (0.55 + motion.glow * 0.6))
       gl.drawArrays(gl.LINE_LOOP, 0, 128)
     })
 
@@ -590,6 +624,10 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.kind)
     gl.enableVertexAttribArray(kindAttr)
     gl.vertexAttribPointer(kindAttr, 1, gl.FLOAT, false, 0, 0)
+    const colourAttr = gl.getAttribLocation(pointProgram, 'aColour')
+    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffers.colour)
+    gl.enableVertexAttribArray(colourAttr)
+    gl.vertexAttribPointer(colourAttr, 3, gl.FLOAT, false, 0, 0)
     // The bold marker is a per-point mask, re-uploaded only when the selection
     // changes, so orbiting stays a uniform update.
     if (lastSelection !== selectedRef.current) {
@@ -613,6 +651,8 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
       gl.vertexAttribPointer(randAttr, 1, gl.FLOAT, false, 0, 0)
       gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.kind)
       gl.vertexAttribPointer(kindAttr, 1, gl.FLOAT, false, 0, 0)
+      gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.colour)
+      gl.vertexAttribPointer(colourAttr, 3, gl.FLOAT, false, 0, 0)
       gl.bindBuffer(gl.ARRAY_BUFFER, dustBuffers.kind)
       gl.vertexAttribPointer(selAttr, 1, gl.FLOAT, false, 0, 0)
       gl.drawArrays(gl.POINTS, 0, data.dustCount)
@@ -624,7 +664,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     const selectedLeader = heroLeader(data, selectedRef.current, matrix, view.zoom, aspect)
     if (selectedLeader !== null) {
       gl.useProgram(leadProgram)
-      gl.uniform4f(leadUniforms.uColor, 1.0, 0.62, 0.9, 0.9)
+      gl.uniform4f(leadUniforms.uColor, 0.510, 0.561, 1.0, 0.85)
       gl.bindBuffer(gl.ARRAY_BUFFER, leaderBuffer)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([selectedLeader.from[0], selectedLeader.from[1], selectedLeader.to[0], selectedLeader.to[1]]))
       const selectedPos = gl.getAttribLocation(leadProgram, 'aPos')
@@ -635,7 +675,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
 
     // Leaders from the four hub chips to their node on the sphere.
     gl.useProgram(leadProgram)
-    gl.uniform4f(leadUniforms.uColor, 0.62, 0.70, 0.82, 0.16)
+    gl.uniform4f(leadUniforms.uColor, 0.545, 0.576, 0.620, 0.14)
     const leaderData = new Float32Array(8)
     const hubs = data.hubs.slice(0, 4)
     for (let index = 0; index < hubs.length; index += 1) {
@@ -682,7 +722,7 @@ function runWebgl(gl, canvas, size, canvasRef, viewRef, dataRef, selectedRef, in
     // A resize re-runs this function; without deleting, every window resize
     // would leave another four programs and six buffers on the GPU.
     for (const program of [pointProgram, lineProgram, glowProgram, leadProgram]) gl.deleteProgram(program)
-    for (const buffer of [pointBuffers.pos, pointBuffers.rand, pointBuffers.kind, pointBuffers.sel, dustBuffers.pos, dustBuffers.rand, dustBuffers.kind, edgeBuffer, leaderBuffer, cornerBuffer, ...ringBuffers]) gl.deleteBuffer(buffer)
+    for (const buffer of [pointBuffers.pos, pointBuffers.rand, pointBuffers.kind, pointBuffers.colour, pointBuffers.sel, dustBuffers.pos, dustBuffers.rand, dustBuffers.kind, dustBuffers.colour, edgeBuffer, leaderBuffer, cornerBuffer, ...ringBuffers]) gl.deleteBuffer(buffer)
   }
 }
 
@@ -733,10 +773,12 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
     const cx = size.width / 2
     const cy = size.height / 2
     const radius = Math.min(size.width, size.height) * 0.42
+    // The core is a light source, not a brand moment: neutral white, low alpha,
+    // so it reads as depth behind the shell instead of a coloured halo.
     const glow = context.createRadialGradient(cx, cy, 0, cx, cy, radius * (0.95 + motion.glow * 0.3))
-    glow.addColorStop(0, `rgba(255,45,149,${(0.32 + motion.pulse * 0.4).toFixed(3)})`)
-    glow.addColorStop(0.35, `rgba(255,45,149,${(0.06 + motion.pulse * 0.12).toFixed(3)})`)
-    glow.addColorStop(1, 'rgba(255,45,149,0)')
+    glow.addColorStop(0, `rgba(232,235,239,${(0.10 + motion.pulse * 0.10).toFixed(3)})`)
+    glow.addColorStop(0.35, `rgba(232,235,239,${(0.03 + motion.pulse * 0.04).toFixed(3)})`)
+    glow.addColorStop(1, 'rgba(232,235,239,0)')
     context.fillStyle = glow
     context.fillRect(0, 0, size.width, size.height)
     const data = dataRef.current
@@ -749,7 +791,7 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
         aspect,
       )
       context.globalAlpha = 0.85
-      context.strokeStyle = '#ffd7ea'
+      context.strokeStyle = ACCENTS['accent-hi']
       context.lineWidth = 1
       context.beginPath()
       context.moveTo(cx, cy)
@@ -771,7 +813,7 @@ function runCanvas2d(context, canvas, size, canvasRef, viewRef, dataRef, selecte
       const flicker = 1 + chaos * (Math.sin(now * (6 + data.random[index] * 17) + data.random[index] * 97) * 0.5)
       const sizePx = ((0.9 + data.random[index] * 1.5) / point.depth) * twinkle * flicker * (0.88 + motion.pulse * 0.32) * (isSelected ? 3.4 : 1)
       context.globalAlpha = isSelected ? 1 : Math.max(0.2, (0.85 / point.depth) * twinkle * (0.72 + motion.pulse * 0.45) * flicker)
-      context.fillStyle = isSelected ? '#ffffff' : data.kinds[index] > 0.45 ? '#ff2d95' : '#dbe4f0'
+      context.fillStyle = isSelected ? '#ffffff' : kindCss(data, index)
       context.beginPath()
       context.arc(x, y, sizePx, 0, Math.PI * 2)
       context.fill()

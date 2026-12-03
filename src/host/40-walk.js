@@ -8,10 +8,18 @@
 /** How many symlink targets are resolved before the walker stops asking. */
 const LINK_READ_LIMIT = 200
 
-/** Is `target` the root itself or somewhere under it? */
+/**
+ * Is `target` the root itself or somewhere under it?
+ *
+ * Both sides go through `canonicalPath` so a UNC or `\\?\` spelling of the same
+ * folder cannot slip past a guard that was written against the drive-letter
+ * form. See the note on `canonicalPath` in 10-util.js.
+ */
 function isInsideRoot(root, target) {
-  const base = root.endsWith(sep) ? root : root + sep
-  return target === root || target.startsWith(base)
+  const base = canonicalPath(root)
+  const value = canonicalPath(target)
+  const prefix = base.endsWith(sep) ? base : base + sep
+  return value === base || value.startsWith(prefix)
 }
 
 /** Extension → language id. Everything not listed is still indexed as a File. */
@@ -165,7 +173,27 @@ async function walkRepository(options) {
   let truncatedAt = ''
   let linkReads = 0
 
-  const queue = [{ abs: root, rel: '', depth: 0 }]
+  // `.gitignore` is opt-out, not opt-in: a repository that declares a folder
+  // generated means it, and indexing it anyway is how a bundled React copy
+  // becomes the largest file in the graph.
+  const respectGitignore = settings.respectGitignore !== false
+  const gitignore = { files: 0, rules: 0, skipped: 0, patterns: [] }
+  const noteGitignoreSkip = (rel, rule) => {
+    gitignore.skipped += 1
+    if (gitignore.patterns.length < 8 && !gitignore.patterns.includes(rule.pattern)) gitignore.patterns.push(rule.pattern)
+    if (skipped.length < GITIGNORE_SKIP_RECORDS) skipped.push({ file: rel, reason: `gitignored: ${rule.pattern}` })
+  }
+  let rootMatcher = EMPTY_GITIGNORE
+  if (respectGitignore) {
+    const rules = await readGitignoreRules(join(root, '.gitignore'), '')
+    if (rules.length > 0) {
+      gitignore.files += 1
+      gitignore.rules += rules.length
+      rootMatcher = appendGitignoreRules(EMPTY_GITIGNORE, rules)
+    }
+  }
+
+  const queue = [{ abs: root, rel: '', depth: 0, matcher: rootMatcher }]
   while (queue.length > 0) {
     if (signal !== undefined && signal.cancelled === true) break
     const current = queue.shift()
@@ -212,18 +240,39 @@ async function walkRepository(options) {
         if (settings.includeHidden !== true && !allowDirectory(current.rel, name)) continue
         if (ALWAYS_SKIP_DIRECTORIES.has(name)) continue
         if (isExcluded(`${rel}/`)) continue
+        const ignoredDir = respectGitignore ? gitignoreMatch(current.matcher, rel, true) : undefined
+        if (ignoredDir !== undefined) {
+          noteGitignoreSkip(rel, ignoredDir)
+          continue
+        }
         if (current.depth >= 32) {
           skipped.push({ file: rel, reason: 'directory depth limit' })
           continue
         }
+        // A nested `.gitignore` only adds rules for its own subtree, so the
+        // matcher travels with the queue entry instead of being global state.
+        let matcher = current.matcher
+        if (respectGitignore && gitignore.files < GITIGNORE_MAX_FILES) {
+          const nested = await readGitignoreRules(join(abs, '.gitignore'), rel)
+          if (nested.length > 0) {
+            gitignore.files += 1
+            gitignore.rules += nested.length
+            matcher = appendGitignoreRules(matcher, nested)
+          }
+        }
         directories.add(rel)
-        queue.push({ abs, rel, depth: current.depth + 1 })
+        queue.push({ abs, rel, depth: current.depth + 1, matcher })
         continue
       }
       if (!entry.isFile()) continue
       if (ALWAYS_SKIP_FILES.has(name)) continue
       if (name.startsWith('.') && settings.includeHidden !== true && !HIDDEN_FILE_PATTERN.test(name)) continue
       if (isExcluded(rel)) continue
+      const ignoredFile = respectGitignore ? gitignoreMatch(current.matcher, rel, false) : undefined
+      if (ignoredFile !== undefined) {
+        noteGitignoreSkip(rel, ignoredFile)
+        continue
+      }
       if (settings.indexTests === false && looksLikeTest(rel)) continue
       if (files.length >= maxFiles) {
         truncated = true
@@ -253,7 +302,7 @@ async function walkRepository(options) {
   }
 
   files.sort((left, right) => left.rel.localeCompare(right.rel))
-  return { files, skipped, directories: [...directories].sort(), truncated, truncatedAt, totalBytes, root }
+  return { files, skipped, directories: [...directories].sort(), truncated, truncatedAt, totalBytes, root, gitignore }
 }
 
 /**
@@ -283,6 +332,7 @@ async function inspectRoot(root, settings) {
     languages: [],
     sample: [],
     skipped: 0,
+    gitignored: 0,
     truncateReason: '',
     warnings: [],
   }
@@ -354,7 +404,16 @@ async function inspectRoot(root, settings) {
   const symlinks = symlinkEntries.length
   const symlinkLoops = symlinkEntries.filter((entry) => entry.reason.startsWith('symlink loop')).length
   const tooLarge = walked.skipped.filter((entry) => entry.reason.startsWith('too large')).length
+  const gitignored = walked.gitignore === undefined ? 0 : walked.gitignore.skipped
+  report.gitignored = gitignored
   if (unreadable > 0) report.warnings.push(`${unreadable} folders or files could not be read and will be skipped`)
+  if (gitignored > 0) {
+    const patterns = walked.gitignore.patterns
+    const shown = patterns.length === 0 ? '' : ` (${patterns.slice(0, 3).join(', ')}${patterns.length > 3 ? ', …' : ''})`
+    report.warnings.push(
+      `${gitignored} path${gitignored === 1 ? ' is' : 's are'} ignored by .gitignore and will not be indexed${shown}`,
+    )
+  }
   if (symlinks > 0) {
     report.warnings.push(
       symlinks === 1
@@ -377,5 +436,200 @@ async function inspectRoot(root, settings) {
 
   report.indexable = report.fileCount > 0
   report.files = walked.files.length
+  return report
+}
+
+/** How many folders one listing returns before it says it stopped. */
+const LIST_LIMIT = 300
+
+/** A longer "path" is not a path anyone typed; refuse before touching the disk. */
+const LIST_PATH_LIMIT = 4096
+
+/** Files that mark a folder as a project root, in the order they are reported. */
+const PROJECT_MARKERS = [
+  'package.json', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'pom.xml',
+  'build.gradle', 'build.gradle.kts', 'composer.json', 'Gemfile', 'CMakeLists.txt',
+  'tsconfig.json', '.git',
+]
+
+/** A path shaped like the ones this platform uses, for error copy. */
+function exampleRoot() {
+  return process.platform === 'win32' ? 'C:\\work\\my-repo' : '/home/you/code'
+}
+
+/**
+ * Starting points for a picker that has no path yet: the home folder, the
+ * folder the host was started in, and the drives that exist.
+ */
+function listRoots() {
+  const roots = []
+  const seen = new Set()
+  const push = (label, value) => {
+    const path = resolve(value)
+    if (seen.has(path)) return
+    seen.add(path)
+    roots.push({ label, path })
+  }
+  push('Home', homedir())
+  push('Working folder', process.cwd())
+  if (process.platform === 'win32') {
+    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZAB') {
+      const drive = `${letter}:\\`
+      if (existsSync(drive)) push(`${letter}:`, drive)
+    }
+  } else {
+    push('Root', '/')
+  }
+  return roots
+}
+
+/**
+ * List the folders inside one directory, for the project picker.
+ *
+ * Read-only and exactly one level deep: it never walks, never reads a file, and
+ * every path it returns is built from the resolved directory plus a name the
+ * filesystem itself reported, so no entry can point outside the folder that was
+ * asked for. Loom's own store is refused as a target and hidden as a child, so
+ * the picker cannot be used to browse the store.
+ */
+async function listDirectory(requested, options = {}) {
+  const query = String(options.query ?? '').trim().toLowerCase()
+  const limit = clampInt(options.limit, 1, 1000, LIST_LIMIT)
+  const report = {
+    path: '',
+    name: '',
+    parent: null,
+    entries: [],
+    folders: 0,
+    files: 0,
+    skipped: 0,
+    total: 0,
+    truncated: false,
+    roots: [],
+    markers: [],
+    code: 'ok',
+    reason: '',
+  }
+  const raw = String(requested ?? '').trim()
+  if (raw === '') {
+    report.roots = listRoots()
+    report.reason = 'choose a starting folder'
+    return report
+  }
+  if (raw.length > LIST_PATH_LIMIT) {
+    report.code = 'path_too_long'
+    report.reason = 'that path is longer than any real folder'
+    return report
+  }
+  if (raw.includes('\u0000')) {
+    report.code = 'invalid_path'
+    report.reason = 'that path contains a null byte'
+    return report
+  }
+  if (!isAbsolute(raw)) {
+    report.code = 'relative_path'
+    report.reason = `use a full path, for example ${exampleRoot()}`
+    return report
+  }
+  const absolute = resolve(raw)
+  const real = await realpath(absolute).catch(() => '')
+  if (real === '') {
+    report.code = 'missing_path'
+    report.reason = `that folder does not exist: ${absolute}`
+    return report
+  }
+  const info = await stat(real).catch(() => undefined)
+  if (info === undefined) {
+    report.code = 'missing_path'
+    report.reason = `that folder does not exist: ${absolute}`
+    return report
+  }
+  if (!info.isDirectory()) {
+    report.code = 'not_a_directory'
+    report.reason = `that is a file, not a folder: ${real}`
+    return report
+  }
+  const storeHome = typeof options.storeHome === 'string' && options.storeHome !== ''
+    ? await realpath(resolve(options.storeHome)).catch(() => resolve(options.storeHome))
+    : ''
+  if (storeHome !== '' && isInsideRoot(storeHome, real)) {
+    report.code = 'store_guard'
+    report.reason = 'that is Loom’s own store folder, not a project'
+    return report
+  }
+
+  report.path = real
+  report.name = basename(real) || real
+  const parent = dirname(real)
+  report.parent = parent === real ? null : parent
+  report.markers = PROJECT_MARKERS.filter((marker) => existsSync(join(real, marker)))
+
+  let entries
+  try {
+    entries = await readdir(real, { withFileTypes: true })
+  } catch (error) {
+    report.code = 'unreadable'
+    report.reason = `that folder could not be read: ${errorText(error)}`
+    return report
+  }
+
+  const folders = []
+  let files = 0
+  let skipped = 0
+  for (const entry of entries) {
+    const child = join(real, entry.name)
+    if (!isInsideRoot(real, child)) continue
+    if (storeHome !== '' && child === storeHome) continue
+    let isDirectory = entry.isDirectory()
+    if (entry.isSymbolicLink()) {
+      // A link is only listed when its target stays inside this folder, so no
+      // entry the picker can click leads somewhere the request did not cover.
+      // A link that resolves to this very folder is a loop, not a subfolder:
+      // clicking it would re-list the same directory forever, so it is skipped
+      // and counted rather than offered.
+      const target = await realpath(child).catch(() => '')
+      if (target === '' || !isInsideRoot(real, target) || canonicalPath(target) === canonicalPath(real)) {
+        skipped += 1
+        continue
+      }
+      const info = await stat(target).catch(() => undefined)
+      isDirectory = info !== undefined && info.isDirectory()
+    }
+    if (!isDirectory) {
+      files += 1
+      continue
+    }
+    folders.push({ name: entry.name, path: child, hidden: entry.name.startsWith('.') })
+  }
+  // Visible folders first, dot-folders last, each group alphabetical. A repo
+  // root holds `.git`, `.build`, `.agent-teams` and friends; sorted purely by
+  // name they take the top of the list and push `src`, `docs`, `tests` past the
+  // fold, so the folders a person came for are the ones they cannot see. The
+  // order has to be decided here rather than in the client: the `limit` cap is
+  // applied below, so a client-side sort would only reorder what the hidden
+  // folders had already crowded out.
+  folders.sort((left, right) => {
+    if (left.hidden !== right.hidden) return left.hidden ? 1 : -1
+    return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' })
+  })
+
+  const matched = query === '' ? folders : folders.filter((entry) => entry.name.toLowerCase().includes(query))
+  report.folders = folders.length
+  report.files = files
+  report.skipped = skipped
+  report.total = matched.length
+  report.truncated = matched.length > limit
+  report.entries = matched.slice(0, limit)
+  if (report.folders === 0) {
+    // A folder holding only a skipped link is not empty, and telling the user it
+    // is sends them looking for a bug that is not there.
+    if (skipped > 0) {
+      report.reason = `no subfolders to show; ${skipped === 1 ? 'a link here points' : `${skipped} links here point`} outside this folder or back at it`
+    } else {
+      report.reason = files === 0
+        ? 'this folder is empty'
+        : `this folder holds ${files} file${files === 1 ? '' : 's'} and no subfolders`
+    }
+  }
   return report
 }

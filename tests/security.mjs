@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { createChecker, createFakeCtx, callRoute, waitFor } from './harness.mjs'
 
 const checker = createChecker()
@@ -190,6 +190,115 @@ try {
     const status = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/projects/${projectId}` })
     return status.json.run !== null && status.json.run.phase === 'done' ? status.json : undefined
   })
+
+  // --- 3b. the store guard survives every spelling of the same folder ------
+  //
+  // `listDirectory` and `describeRoot` compare `realpath()` output with a
+  // case-sensitive string prefix (src/host/10-util.js:256). A UNC alias of the
+  // same folder resolves to a different string, so the guard has to normalise
+  // before it compares. These cases pin that shut.
+  {
+    // The host builds its store from DSH_HOME, so the guarded folder is
+    // `<DSH_HOME>/dsh-loom`, not the DSH home itself.
+    const storePath = join(storeHome, 'dsh-loom')
+    const unc = `\\\\localhost\\${storePath.replace(/^([A-Za-z]):/, '$1$')}`
+
+    const spellings = [
+      storePath,
+      storePath.toUpperCase(),
+      storePath.toLowerCase(),
+      `${storePath}${sep}`,
+      `${storePath}${sep}projects`,
+      `${storePath}${sep}projects${sep}..`,
+      `${storePath}${sep}.`,
+      storePath.replace(/\\/g, '/'),
+      `\\\\?\\${storePath}`,
+      `\\\\.\\${storePath}`,
+    ]
+    for (const spelling of spellings) {
+      const answer = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(spelling)}` })
+      checker.equal(`fs/list refuses the store as ${spelling.slice(0, 48)}`, answer.json === null ? '' : answer.json.code, 'store_guard')
+    }
+
+    // A UNC alias of the store used to slip past the guard: `isInside` was a
+    // case-sensitive prefix test and `realpath()` hands a UNC path back
+    // unchanged, so `\\localhost\C$\...` never matched `C:\...`. The guard now
+    // folds the Windows spellings onto one form (see `canonicalPath` in
+    // src/host/10-util.js) and compares real folders, so these are strict.
+    const uncListing = await callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(unc)}` })
+    checker.check(
+      'fs/list refuses the store through a UNC alias',
+      uncListing.status === 200 && uncListing.json !== null && uncListing.json.code === 'store_guard',
+      `${uncListing.status} ${uncListing.json === null ? '' : uncListing.json.code}`,
+    )
+
+    const uncInspect = await callRoute(route.handler, {
+      method: 'POST',
+      url: '/dsh-loom/projects/inspect',
+      body: { root: unc },
+    })
+    checker.check(
+      'inspect refuses the store through a UNC alias',
+      uncInspect.json !== null && uncInspect.json.storeGuard === true && uncInspect.json.indexable === false,
+      JSON.stringify(uncInspect.json).slice(0, 160),
+    )
+
+    const uncIndex = await callRoute(route.handler, {
+      method: 'POST',
+      url: '/dsh-loom/projects/index',
+      body: { root: unc },
+    })
+    checker.check('index refuses the store through a UNC alias', uncIndex.status !== 202, `${uncIndex.status} ${uncIndex.text.slice(0, 120)}`)
+
+    const parent = await callRoute(route.handler, { method: 'POST', url: '/dsh-loom/projects/inspect', body: { root: dirname(storePath) } })
+    checker.check('inspect refuses a folder that contains the store', parent.json === null || parent.json.indexable !== true, JSON.stringify(parent.json))
+  }
+
+  // --- 3c. the listing route refuses what it cannot answer -----------------
+  {
+    const oversized = await callRoute(route.handler, {
+      method: 'POST',
+      url: '/dsh-loom/projects/inspect',
+      body: 'x'.repeat(300 * 1024),
+      headers: { 'content-type': 'application/json' },
+    })
+    checker.equal('an oversized body is refused', oversized.status, 400)
+    checker.check('the refusal names the limit', /exceeds/i.test(oversized.text), oversized.text.slice(0, 120))
+
+    const malformed = await callRoute(route.handler, {
+      method: 'POST',
+      url: '/dsh-loom/projects/inspect',
+      body: '{"root":',
+      headers: { 'content-type': 'application/json' },
+    })
+    checker.equal('a malformed JSON body is refused', malformed.status, 400)
+
+    for (const body of [{ root: 123 }, { root: [] }, { root: null }, {}]) {
+      const answer = await callRoute(route.handler, { method: 'POST', url: '/dsh-loom/projects/inspect', body })
+      checker.equal(`inspect answers ${JSON.stringify(body)} with a reason`, answer.status, 200)
+      checker.check(`inspect explains ${JSON.stringify(body)}`, typeof answer.json.reason === 'string' && answer.json.reason !== '', JSON.stringify(answer.json).slice(0, 160))
+      checker.check(`inspect does not index ${JSON.stringify(body)}`, answer.json.indexable !== true, JSON.stringify(answer.json).slice(0, 160))
+    }
+
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+      const answer = await callRoute(route.handler, { method, url: '/dsh-loom/fs/list' })
+      checker.equal(`fs/list does not answer ${method}`, answer.status, 404)
+    }
+
+    const crossSiteList = await callRoute(route.handler, {
+      method: 'GET',
+      url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}`,
+      headers: { 'sec-fetch-site': 'cross-site' },
+    })
+    checker.equal('a cross-site listing is refused', crossSiteList.status, 403)
+    checker.equal('the listing refusal names its reason', crossSiteList.json === null ? '' : crossSiteList.json.code, 'cross_site_refused')
+
+    const concurrent = await Promise.all(
+      Array.from({ length: 24 }, () => callRoute(route.handler, { method: 'GET', url: `/dsh-loom/fs/list?path=${encodeURIComponent(repoRoot)}` })),
+    )
+    checker.check('concurrent listings all answer', concurrent.every((answer) => answer.status === 200))
+    checker.check('concurrent listings agree', new Set(concurrent.map((answer) => answer.text)).size === 1)
+  }
 
   // --- 4. a tool argument cannot become a git option ----------------------
   {

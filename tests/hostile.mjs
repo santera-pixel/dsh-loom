@@ -95,6 +95,71 @@ try {
 
   const listing = await readdir(root)
   checker.check('the fixture tree survived the run', listing.includes('unicode'), listing.join(','))
+
+  // --- the directory listing, against a hostile filesystem ------------------
+  //
+  // The picker's route is the one surface that takes a path straight from the
+  // user, so it gets the same treatment as the walker: names that break naive
+  // string handling, a folder far past the cap, and a link that points at
+  // itself.
+  {
+    const wide = join(root, 'wide')
+    await mkdir(wide, { recursive: true })
+    for (let index = 0; index < 1200; index += 1) await mkdir(join(wide, `d${String(index).padStart(4, '0')}`))
+    const odd = join(root, 'odd')
+    await mkdir(odd, { recursive: true })
+    for (const name of ['日本語', '🎋-emoji', 'with space', 'quote"inside', "apos'trophe", 'semi;colon', 'dash-dash', '..dots', '.hidden', 'a'.repeat(200)]) {
+      await mkdir(join(odd, name)).catch(() => undefined)
+    }
+
+    const list = (requested, options = {}) => internals.listDirectory(requested, { storeHome: join(root, 'no-store'), ...options })
+
+    const capped = await list(wide)
+    checker.equal('a huge folder is capped at the list limit', capped.entries.length, 300)
+    checker.equal('the cap still reports the real total', capped.total, 1200)
+    checker.check('the cap is announced', capped.truncated === true)
+    checker.check('the capped reply stays small', JSON.stringify(capped).length < 64 * 1024, `${JSON.stringify(capped).length} bytes`)
+
+    const oddListing = await list(odd)
+    checker.check('odd names are all listed', oddListing.folders >= 9, `${oddListing.folders} folders`)
+    checker.check('a 200-character name survives', oddListing.entries.some((entry) => entry.name.length === 200))
+    checker.check('an emoji name survives', oddListing.entries.some((entry) => entry.name === '🎋-emoji'))
+    checker.check('dot-folders sort last', oddListing.entries[oddListing.entries.length - 1].name === '.hidden', oddListing.entries.map((entry) => entry.name).join(','))
+
+    checker.equal('a NUL byte in the path is refused', (await list(`${odd}\u0000x`)).code, 'invalid_path')
+    checker.equal('a relative path is refused', (await list('odd')).code, 'relative_path')
+    checker.equal('an over-long path is refused', (await list(join(root, 'x'.repeat(4200)))).code, 'path_too_long')
+    checker.equal('a file is not a folder', (await list(join(root, 'readme.md'))).code, 'not_a_directory')
+    checker.equal('a missing folder is named', (await list(join(root, 'nope'))).code, 'missing_path')
+    checker.equal('a regex in the filter is literal', (await list(odd, { query: '.*' })).total, 0)
+    checker.equal('the filter is case-insensitive', (await list(odd, { query: 'EMOJI' })).total, 1)
+    checker.equal('limit 0 still returns one row', (await list(wide, { limit: '0' })).entries.length, 1)
+    checker.equal('a nonsense limit falls back to the default', (await list(wide, { limit: 'abc' })).entries.length, 300)
+
+    // A junction pointing at its own parent is inside the folder, so a guard
+    // that only asks "is the target inside?" would keep it and the picker would
+    // offer a folder that leads nowhere new. The listing compares the target's
+    // canonical form with the folder's own and skips it, counting the skip so
+    // the reply can explain the missing row. This is a regression guard: the
+    // entry must stay gone.
+    let looped = false
+    const loopedDir = join(root, 'looped')
+    await mkdir(join(loopedDir, 'real'), { recursive: true })
+    try {
+      await symlink(loopedDir, join(loopedDir, 'self'), 'junction')
+      looped = true
+    } catch {
+      looped = false
+    }
+    if (looped) {
+      const selfListing = await list(loopedDir)
+      checker.check('a self-junction is skipped, not offered as a folder', selfListing.entries.every((entry) => entry.name !== 'self'), selfListing.entries.map((entry) => entry.name).join(','))
+      checker.equal('a self-junction is counted as skipped', selfListing.skipped, 1)
+      checker.check('the real folder beside the loop is still listed', selfListing.entries.some((entry) => entry.name === 'real'), selfListing.entries.map((entry) => entry.name).join(','))
+      const deep = await list(join(loopedDir, 'self', 'self', 'self'))
+      checker.equal('a self-junction resolves back to the same folder', deep.path, loopedDir)
+    }
+  }
 } finally {
   await rm(root, { recursive: true, force: true })
 }

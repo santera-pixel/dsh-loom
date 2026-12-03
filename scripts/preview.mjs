@@ -38,7 +38,7 @@ const accepted = await post('/dsh-loom/projects/index', { root: repo, name: base
   console.error('index request failed:', error)
   process.exit(1)
 })
-console.log('accepted', accepted.status, JSON.stringify(accepted.project?.id ?? accepted))
+console.log('accepted', accepted.project?.id ?? JSON.stringify(accepted))
 const projectId = accepted.project.id
 const done = await waitFor(async () => {
   const state = await get(`/dsh-loom/projects/${projectId}`)
@@ -48,6 +48,9 @@ console.log(`indexed ${repo} -> ${done.project.files} files, ${done.project.node
 
 const PAYLOAD = {}
 PAYLOAD['/dsh-loom/status'] = await get('/dsh-loom/status')
+// The picker's listing is captured from the real filesystem, so the shot shows
+// the folders this machine actually has rather than a fixture.
+PAYLOAD['/dsh-loom/fs/list'] = await get(`/dsh-loom/fs/list?path=${encodeURIComponent(repo)}`)
 PAYLOAD['/dsh-loom/projects/inspect'] = await get(`/dsh-loom/projects/inspect?root=${encodeURIComponent(repo)}`)
 PAYLOAD[`/dsh-loom/projects/${projectId}`] = await get(`/dsh-loom/projects/${projectId}`)
 PAYLOAD[`/dsh-loom/projects/${projectId}/graph`] = await get(`/dsh-loom/projects/${projectId}/graph?limit=900`)
@@ -248,6 +251,17 @@ const mountScript = `// Render the real board against the captured payloads, the
       const trace = Array.from(document.querySelectorAll('.loom-drawer button:not([role="tab"])')).find((element) => (element.textContent || '').trim() === 'Trace')
       if (trace !== undefined) trace.click()
       await wait(900)
+    }
+    if (scene === 'picker') {
+      // Open the folder picker on the real listing, so the shot shows the
+      // breadcrumb, the folder rows and the confirm action rather than a form.
+      const add = containing('.loom-panel', 'Add project')
+      const browse = add === undefined ? undefined : byText('button', 'Browse') ?? containing('button', 'Browse')
+      if (browse !== undefined) browse.click()
+      await wait(900)
+      const first = document.querySelector('.loom-picker-row')
+      if (first !== null) first.focus()
+      await wait(300)
     }
     if (scene === 'traces') {
       // Open the drawer on the Traces tab, paste the captured pairs and record

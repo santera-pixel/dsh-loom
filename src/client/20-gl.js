@@ -5,6 +5,33 @@
 
 const HERO_MAX_POINTS = 2200
 const HERO_MAX_EDGES = 7000
+// Node kinds, in the order the legend reads them. The colour is reinforcement:
+// every point also carries its kind in the tooltip and the dossier, and the
+// legend names each swatch, so a colour-blind reader loses nothing.
+const KIND_ORDER = ['Function', 'Interface', 'Module', 'Class', 'Route', 'File', 'Variable']
+const KIND_RGB = {
+  Function: [0.486, 0.525, 0.910],
+  Interface: [0.878, 0.424, 0.624],
+  Module: [0.820, 0.604, 0.400],
+  Class: [0.596, 0.765, 0.475],
+  Route: [0.306, 0.788, 0.659],
+  File: [0.380, 0.686, 0.937],
+  Variable: [0.545, 0.576, 0.620],
+}
+// The neutral step: unclassified nodes and the dust layer both use it, so the
+// shell never invents a hue it cannot name.
+const KIND_NEUTRAL = KIND_RGB.Variable
+
+/** Palette index for a node label; unknown labels fall to the neutral step. */
+function kindIndexFor(label) {
+  const index = KIND_ORDER.indexOf(String(label || ''))
+  return index === -1 ? KIND_ORDER.length - 1 : index
+}
+
+/** Linear RGB triple for a node label, ready for a vertex attribute. */
+function kindRgb(label) {
+  return KIND_RGB[String(label || '')] || KIND_NEUTRAL
+}
 // Fraction of the viewport's half-height the unit sphere fills. The shader and
 // the CPU projection both use it, so chips and clicks land on their points.
 const HERO_FIT = 0.78
@@ -57,6 +84,9 @@ function heroData(nodes, edges) {
   const positions = spherePositions(limit)
   const random = new Float32Array(limit)
   const kinds = new Float32Array(limit)
+  // Per-point colour, three floats each: the shader reads it as a vertex
+  // attribute so the kind palette needs no uniform-array indexing.
+  const kindColours = new Float32Array(limit * 3)
   const indexById = new Map()
   const degrees = new Map()
   for (const edge of edges) {
@@ -71,6 +101,10 @@ function heroData(nodes, edges) {
     random[index] = ((index * 53) % 89) / 89
     const degree = Math.min(1, (degrees.get(node.id) || 0) / 18)
     kinds[index] = degree
+    const rgb = kindRgb(node.label)
+    kindColours[index * 3] = rgb[0]
+    kindColours[index * 3 + 1] = rgb[1]
+    kindColours[index * 3 + 2] = rgb[2]
     const pull = 1 - degree * 0.34
     positions[index * 3] *= pull
     positions[index * 3 + 1] *= pull
@@ -98,6 +132,13 @@ function heroData(nodes, edges) {
   const dustPositions = spherePositions(dustCount)
   const dustRandom = new Float32Array(dustCount)
   const dustKinds = new Float32Array(dustCount)
+  // Dust is unclassified by definition, so it carries the neutral step.
+  const dustColours = new Float32Array(dustCount * 3)
+  for (let index = 0; index < dustCount; index += 1) {
+    dustColours[index * 3] = KIND_NEUTRAL[0]
+    dustColours[index * 3 + 1] = KIND_NEUTRAL[1]
+    dustColours[index * 3 + 2] = KIND_NEUTRAL[2]
+  }
   for (let index = 0; index < dustCount; index += 1) {
     const spread = 1 + ((index * 71) % 101) / 101 * 0.16
     dustPositions[index * 3] *= spread
@@ -119,9 +160,11 @@ function heroData(nodes, edges) {
     positions,
     random,
     kinds,
+    kindColours,
     dustPositions,
     dustRandom,
     dustKinds,
+    dustColours,
     dustCount,
     edgePositions,
     ids: nodes.slice(0, limit).map((node) => node.id),
