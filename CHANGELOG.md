@@ -57,6 +57,13 @@ found a guard bypass, an out-of-memory index and a stale-status bug.
   `status:"indexing"` rows to `error` and says so in the recovery banner. The
   write-back is best effort: a read-only or locked `registry.json` degrades to an
   in-memory correction instead of failing the load and 400-ing every route.
+- A store folder that could not be created (a read-only profile, a file where the
+  home should be) failed every route with a raw `ENOTDIR`/`EPERM` mkdir string.
+  The store now loads empty and answers, writes reject with a sentence naming
+  DSH_HOME, and the rail shows the reason instead of looking like a fresh install.
+- `load()` ran twice when the panel mounted and the first request arrived
+  together, so the recovery note was appended twice and persisted that way. One
+  memoised attempt now serves both.
 - A self-junction was offered as a folder, and a folder holding only a skipped
   link claimed to be empty. The reason now also names how many files are there.
 - The picker painted cyan focus rings and a 9 px chip after the palette landed;

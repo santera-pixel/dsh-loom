@@ -249,6 +249,59 @@ function sampleGraph(project, name) {
   checker.check('the oldest entry was evicted', !store.graphCache.has('cache-0'))
 }
 
+// --- a home that cannot be created ----------------------------------------
+{
+  // Same class of failure as a registry that cannot be written: a read-only
+  // profile, or a DSH_HOME whose parent is a file. Left unguarded, the mkdir
+  // rejected the load and every route answered 400 with a raw errno string.
+  const outer = await freshHome()
+  const blocked = join(outer, 'not-a-dir')
+  await writeFile(blocked, 'a file where the home should be\n', 'utf8')
+  const store = new LoomStore(join(blocked, 'dsh-loom'))
+  let loadError
+  try {
+    await store.load()
+  } catch (error) {
+    loadError = error
+  }
+  checker.equal('a home that cannot be created still loads', loadError, undefined)
+  checker.equal('the broken-home store is marked loaded', store.loaded, true)
+  checker.check('recovery says the store folder could not be created', store.status().recovery.includes('the store folder could not be created'))
+  checker.check('status carries the underlying error', store.status().homeError.includes('ENOTDIR'))
+  checker.equal('a broken home lists no projects', store.listProjects().length, 0)
+  let writeError
+  try {
+    await store.persist()
+  } catch (error) {
+    writeError = error
+  }
+  checker.check('a write on a broken home fails with an actionable message', writeError !== undefined && writeError.message.includes('make it writable or point DSH_HOME elsewhere'))
+  checker.check('the write failure is not a bare errno string', writeError !== undefined && !writeError.message.startsWith('ENOTDIR'))
+}
+
+// --- one instance, concurrent loads ---------------------------------------
+{
+  // The panel mounts with `void store.load()` and the first request calls
+  // `load()` again; both used to run the whole body, appending the recovery
+  // note twice and reading every file twice.
+  const home = await freshHome()
+  await mkdir(home, { recursive: true })
+  const registryFile = join(home, 'registry.json')
+  await writeFile(
+    registryFile,
+    JSON.stringify({ projects: { 'stuck-3': { id: 'stuck-3', name: 'Stuck', root: join(home, 'stuck'), status: 'indexing' } } }),
+    'utf8',
+  )
+  await chmod(registryFile, 0o444)
+  const store = new LoomStore(home)
+  await Promise.all([store.load(), store.load(), store.load()])
+  const note = store.status().recovery
+  checker.equal('concurrent loads append the note once', (note.match(/could not be written back/g) ?? []).length, 1)
+  await store.load()
+  checker.equal('a later load does not append it again', (store.status().recovery.match(/could not be written back/g) ?? []).length, 1)
+  await chmod(registryFile, 0o666)
+}
+
 // --- concurrency ----------------------------------------------------------
 {
   const home = await freshHome()

@@ -399,6 +399,46 @@ check('no webgl2 still draws', fallbackCanvas !== null && fallbackCanvas.getAttr
 check('canvas2d fallback plots points', canvasCalls.arcs >= 4, `arcs=${canvasCalls.arcs}`)
 fallbackRoot.unmount()
 
+// --- a store problem is said out loud, not shown as an empty board -----------
+// A home that cannot be created answers every route with 200 and an empty
+// project list; without a banner the panel looks like a fresh install while
+// nothing can ever be saved.
+{
+  const healthy = ROUTES[0][1]
+  ROUTES[0][1] = () => ({ home: 'C:/tmp/loom', version: '9.9.9', recovery: '', homeError: '', settings: {}, projects: [PROJECT] })
+  const healthyRoot = createRoot(container)
+  healthyRoot.render(React.createElement(main))
+  await flush(12)
+  check('a healthy store shows no warning', container.querySelector('.loom-rail .loom-warn') === null)
+  healthyRoot.unmount()
+
+  ROUTES[0][1] = () => ({
+    home: 'C:/tmp/loom',
+    version: '9.9.9',
+    recovery: '',
+    homeError: "ENOTDIR: not a directory, mkdir 'C:\\tmp\\loom'",
+    settings: {},
+    projects: [],
+  })
+  const brokenRoot = createRoot(container)
+  brokenRoot.render(React.createElement(main))
+  await flush(12)
+  const warn = container.querySelector('.loom-rail .loom-warn')
+  check('an unusable store warns in the rail', warn !== null)
+  check('the warning says what to fix', (warn ? warn.textContent || '' : '').includes('DSH_HOME'))
+  check('the warning names the underlying error', (warn ? warn.textContent || '' : '').includes('ENOTDIR'))
+  brokenRoot.unmount()
+
+  ROUTES[0][1] = () => ({ home: 'C:/tmp/loom', version: '9.9.9', recovery: '2 interrupted index run(s) were marked as failed', homeError: '', settings: {}, projects: [] })
+  const recoveryRoot = createRoot(container)
+  recoveryRoot.render(React.createElement(main))
+  await flush(12)
+  const recoveryNote = container.querySelector('.loom-rail .loom-warn')
+  check('a recovery note is shown too', recoveryNote !== null && (recoveryNote.textContent || '').includes('interrupted index run'))
+  recoveryRoot.unmount()
+  ROUTES[0][1] = healthy
+}
+
 console.log(`gui: ${checker.passed} checks passed`)
 if (checker.failures.length > 0) {
   for (const failure of checker.failures) console.error(`FAIL ${failure.label}${failure.detail ? ` — ${failure.detail}` : ''}`)

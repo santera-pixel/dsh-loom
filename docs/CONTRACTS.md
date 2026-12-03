@@ -152,6 +152,24 @@ touches arbitrary paths, so it carries the whole guard chain — relative,
 missing, not-a-directory, NUL, over-long, the store, and a link whose target
 leaves the listed folder or resolves back to it.
 
+### A store that cannot be used still answers
+
+`load()` never rejects. Three failures degrade instead of failing the request,
+because each of them is exactly the state a crash leaves behind, and a plugin
+that 400s every route in that state is worse than one that says what is wrong:
+
+| Failure | What happens | Where it is reported |
+| --- | --- | --- |
+| `registry.json` unreadable | moved aside as `registry.json.corrupt-<ms>` | `recovery` |
+| `registry.json` unwritable | correction applies in memory, disk keeps the old value | `recovery` gains `(the correction could not be written back: …)` |
+| the store folder cannot be created | empty store, no projects, every write rejects with an actionable message | `status.homeError`, and `recovery` |
+
+`load()` memoises one attempt, so the mount's `void store.load()` and the first
+request's `load()` share it rather than running the body twice. The recovery
+note is appended at most once per load. `GET /status` carries both `recovery`
+and `homeError`; the rail renders either as a warning line, so an unusable store
+never looks like a fresh install.
+
 ## 6. Client
 
 - `const React = require('react'); const h = React.createElement`, no JSX.
