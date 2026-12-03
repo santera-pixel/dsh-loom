@@ -179,8 +179,24 @@ const mountScript = `// Render the real board against the captured payloads, the
       return () => {}
     },
   }
+  // ?native=1 stands in for the host's folder chooser, so a shot can show what
+  // Browse does when uiWorkspace is composed. The dialog itself is an OS window
+  // and cannot appear in a page screenshot; what the shot proves is the path
+  // landing in the field and reaching the inspect route.
+  const native = new URLSearchParams(location.search).get('native') === '1'
   const ctx = {
-    get(name) { return name === 'slots' ? slots : undefined },
+    get(name) {
+      if (name === 'slots') return slots
+      if (name === 'uiWorkspace' && native) {
+        return {
+          async pickDirectory() {
+            window.__loomNativePicks = (window.__loomNativePicks || 0) + 1
+            return 'D:\\\\Pi-Project\\\\UEV'
+          },
+        }
+      }
+      return undefined
+    },
     effect(factory) { const value = factory(); return () => { if (typeof value === 'function') value() } },
   }
 
@@ -251,6 +267,14 @@ const mountScript = `// Render the real board against the captured payloads, the
       const trace = Array.from(document.querySelectorAll('.loom-drawer button:not([role="tab"])')).find((element) => (element.textContent || '').trim() === 'Trace')
       if (trace !== undefined) trace.click()
       await wait(900)
+    }
+    if (scene === 'browse') {
+      // Click Browse with the fake host chooser composed (?native=1): the path
+      // it returns has to land in the field and reach the inspect route.
+      const add = containing('.loom-panel', 'Add project')
+      const browse = add === undefined ? undefined : byText('button', 'Browse') ?? containing('button', 'Browse')
+      if (browse !== undefined) browse.click()
+      await wait(1200)
     }
     if (scene === 'picker') {
       // Open the folder picker on the real listing, so the shot shows the

@@ -147,6 +147,7 @@ try {
   const samePhase = waveValues.every((value, index) => Math.abs(value - oppositeValues[index]) < 0.001)
   checker.check('the shell is not scaling uniformly', samePhase === false, samePhase ? 'both probes moved together' : 'probes diverge')
   console.log(`sphere-motion: pulse swing ${pulseSwing.toFixed(4)} scale, ${turns} direction changes in 4 s`)
+  console.log(`sphere-motion: ripple swing ${waveSwing.toFixed(4)} radius, antipodal gap ${phaseGap.toFixed(4)} over ${waveValues.length} samples`)
 
   // Pause via the real control, then confirm the camera stops.
   const clicked = await evaluate("(() => { const b = Array.from(document.querySelectorAll('.loom-hero-controls button')).find((el) => (el.textContent || '').trim() === 'spin on'); if (b === undefined) return false; b.click(); return true })()")
